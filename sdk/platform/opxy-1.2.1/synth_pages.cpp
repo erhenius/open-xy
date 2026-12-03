@@ -37,7 +37,13 @@ u32 page_before, track_before = kAllTracks;
 u32 key_track = kAllTracks, key_number;
 }
 
+#ifdef OPXY_AUX_LFO
+extern void aux_lfo_standalone_tick();
+#endif
 void sdk_synth_pages() {
+#ifdef OPXY_AUX_LFO
+    aux_lfo_standalone_tick();
+#endif
     const u32 track = selected_track();
     if (track >= kTracks) { track_before = kAllTracks; return; }
     const u32 page = word(kInstrumentPage);

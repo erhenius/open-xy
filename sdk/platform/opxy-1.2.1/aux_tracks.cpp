@@ -86,6 +86,10 @@ void sdk_cv_gate_on(opxy::u32, opxy::u32, opxy::u32) __asm__("sdk_cv_gate_on");
 // the stock role's controls kept aside, to save; and their restoration on load.
 }
 
+#ifdef OPXY_AUX_LFO
+#include "aux_lfo_display.hpp"
+#endif
+
 namespace {
 using opxy::i32;
 using opxy::u32;
@@ -180,8 +184,21 @@ void live_set(u32 track, u32 index, i32 value) {
 
 // Publishes a held track's mark before anything else reaches the audio side,
 // so the role stays silent from the first word the machine sets.
+#ifdef OPXY_AUX_LFO
+#include "aux_lfo_ui.inc"
+#endif
+bool held_mark(i32 value) {
+#ifdef OPXY_AUX_LFO
+    if (aux_lfo::tagged(value)) return true;
+#endif
+    return value == kAuxMark;
+}
 void mark(u32 track) {
-    if (live(track, kMarkWord) != kAuxMark) live_set(track, kMarkWord, kAuxMark);
+    i32 desired = kAuxMark;
+#ifdef OPXY_AUX_LFO
+    desired = modulation_mark(track, desired);
+#endif
+    if (live(track, kMarkWord) != desired) live_set(track, kMarkWord, desired);
     marked[track] = true;
     releasing[track] = 0;
 }
@@ -479,7 +496,7 @@ const u32 kHeldCalls = 512;
 u32 cv_missing = kHeldCalls;
 bool cv_held() {
     const i32 last = audio_words(kCv)[kMarkWord];
-    if (last == kAuxMark) cv_missing = 0;
+    if (held_mark(last)) cv_missing = 0;
     else if (last == kAuxRelease) cv_missing = kHeldCalls;
     else if (cv_missing < kHeldCalls) ++cv_missing;
     return cv_missing < kHeldCalls;
@@ -540,6 +557,12 @@ void sdk_aux_machine_menu() {
     else if (track == 14 || track == 15) stock<void(u32, u32)>(0x8c08f60c)(kAuxController, track);
 }
 
+#ifdef OPXY_AUX_LFO
+// Called solely from the Shift+M4 case of the stock AUX controller.
+extern "C" void sdk_aux_lfo_shift_m4() __asm__("sdk_aux_lfo_shift_m4");
+void sdk_aux_lfo_shift_m4() { open_modulation(byte(kSelectedTrack)); }
+#endif
+
 // 8c08f610: Shift + track key on an aux track. On one a machine holds, its
 // presets; 1 when the list opened, else 0 and stock goes on (the sends' effects).
 u32 sdk_aux_shift_track(u32, u32 track) { return open_presets(track) ? 1 : 0; }
@@ -553,7 +576,46 @@ bool owns_page(u32 track) {
 
 // 8c08f540: there is no implicit stock page fallback for a held track.
 // Tabs inherited from another track/pattern resolve to the machine's page.
+#ifdef OPXY_AUX_LFO
+extern "C" u32 sdk_aux_lfo_screen_mode(u32 track) __asm__("sdk_aux_lfo_screen_mode");
+u32 sdk_aux_lfo_screen_mode(u32 track) {
+    if (aux_lfo::index(track) == aux_lfo::targets || track != byte(kSelectedTrack)) return aux_lfo::Stock;
+    return editable_modulation(track);
+}
+
+namespace {
+// Draw calls on stock pages use the eight-word vector returned by 8d4d7de8.
+// The AUX M4 page uses that same getter. Only the caller's copy is adapted.
+struct LfoVector { u32 allocator; const i32 *begin, *end, *capacity; };
+static_assert(sizeof(void*) != 4 || sizeof(LfoVector) == 16, "Stock control vector");
+const LfoVector* lfo_display_vector(u32 track, i32 page) {
+    const LfoVector* input = stock<const LfoVector*(u32)>(0x8d4d7de8)(track);
+    const u32 mode = sdk_aux_lfo_screen_mode(track);
+    if (aux_lfo::display_page(mode) != page || !input || !input->begin ||
+        input->end - input->begin != 8) return input;
+    static i32 words[8];
+    static LfoVector view;
+    view.allocator = input->allocator;
+    view.begin = words; view.end = view.capacity = words + 8;
+    aux_lfo::display_words(mode, input->begin, words);
+    return &view;
+}
+}
+#define AUX_LFO_DRAW(name, page) \
+    extern "C" const LfoVector* name(u32 t) __asm__(#name); \
+    const LfoVector* name(u32 t) { return lfo_display_vector(t, aux_lfo::page); }
+AUX_LFO_DRAW(sdk_aux_lfo_draw_duck, DuckPage)
+AUX_LFO_DRAW(sdk_aux_lfo_draw_element, ElementPage)
+AUX_LFO_DRAW(sdk_aux_lfo_draw_random, RandomPage)
+AUX_LFO_DRAW(sdk_aux_lfo_draw_value, ValuePage)
+#undef AUX_LFO_DRAW
+#endif
+
 i32 sdk_aux_page() {
+#ifdef OPXY_AUX_LFO
+    const i32 page = aux_lfo::display_page(sdk_aux_lfo_screen_mode(byte(kSelectedTrack)));
+    if (page >= 0) return page;
+#endif
     const ControlMachine* m = holder(byte(kSelectedTrack));
     return m && !(m->shared_lfo && word(kAuxTab) == 3) ? static_cast<i32>(m->page_id()) : -1;
 }
@@ -567,6 +629,9 @@ i32 sdk_aux_page() {
 u32 sdk_aux_key(u32 controller, const u32* event) {
     const u32 track = byte(kSelectedTrack);
     const ControlMachine* m = holder(track);
+#ifdef OPXY_AUX_LFO
+    if (event && event[0] == 10 && modulation_k1_click(track)) return 2;
+#endif
     if (!m || !event) return 0;
     const u32 key = event[0];
     if (key >= 6 && key <= 9) {
@@ -582,6 +647,9 @@ u32 sdk_aux_key(u32 controller, const u32* event) {
 // retains stepping, fine turns and locks, but stock CV's page logic never runs.
 u32 sdk_aux_machine_turn(u32, u32 encoder, u32 event) {
     const u32 track = byte(kSelectedTrack);
+#ifdef OPXY_AUX_LFO
+    if (encoder == 0 && event && modulation_element_turn(track, event)) return 1;
+#endif
     if (!owns_page(track)) return 0;
     if (encoder < 8) sdk_effect_turn(kProject, track, encoder % 4, event);
     return 1;
@@ -622,7 +690,7 @@ void sdk_cv_output(u32 argument) {
 
 // 8d50e95c, audio side: a note on the CV track raises the gate, unless held.
 void sdk_cv_gate_on(u32 a, u32 b, u32 c) {
-    if (cv_missing >= kHeldCalls && audio_words(kCv)[kMarkWord] != kAuxMark)
+    if (cv_missing >= kHeldCalls && !held_mark(audio_words(kCv)[kMarkWord]))
         stock<void(u32, u32, u32)>(0x8d5b5fe0)(a, b, c);
 }
 
@@ -670,3 +738,22 @@ void sdk_aux_startup() {
     sdk_aux_engine = aux_engine;
     sdk_aux_owns_page = owns_page;
 }
+
+#ifdef OPXY_AUX_LFO
+void aux_lfo_standalone_tick() {
+    if (word(0x840a0524)) modulation_tick();
+}
+void aux_lfo_restore_modes(const opxy::u8* bytes, opxy::u32 count) {
+    ++lifecycle;
+    for (u32 t = 0; t < aux_lfo::targets; ++t) {
+        ++publications[t].generation;
+        publications[t].mode = 0;
+        for (u32 p = 0; p < aux_lfo::patterns; ++p) {
+            const u32 offset = t * aux_lfo::patterns + p;
+            const u32 mode = bytes && count == sizeof(mode_bank) ? bytes[offset] : 0;
+            mode_bank[t][p] = mode < aux_lfo::SourceCount ? static_cast<u8>(mode) : 0;
+        }
+    }
+}
+const opxy::u8* aux_lfo_mode_bytes() { return &mode_bank[0][0]; }
+#endif

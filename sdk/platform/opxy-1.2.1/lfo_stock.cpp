@@ -12,6 +12,12 @@ u32 animate(u32 controller, u32 position, i32 target, u32 duration) {
 const char* name(u32 group, u32 slot, u32 flag) {
     return stock<const char*(u32, u32, u32)>(0x8d4d7f88)(group, slot, flag);
 }
+#ifdef OPXY_AUX_LFO
+const char* aux_name(u32 track, u32 group, u32 slot) {
+    // Same resolver as AUX M4, including the SDK's engine-name hook on Morph.
+    return stock<const char*(u32, u32, u32)>(0x8d53d160)(track, group, slot);
+}
+#endif
 void show(u32 widget) { *reinterpret_cast<volatile u8*>(widget + 0x5c) = 0; }
 u32 group_value(u32 track) {
     return stock<u32(u32, u32, u32)>(0x8d5ac910)(0x86bd027c, track, 26);

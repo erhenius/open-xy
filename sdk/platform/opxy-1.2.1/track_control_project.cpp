@@ -21,6 +21,11 @@ extern "C" void sdk_control_kept_load(const char* path) __asm__("sdk_control_kep
 extern "C" opxy::u32 sdk_project_clear(opxy::u32, opxy::u32, opxy::u32) __asm__("sdk_project_clear");
 extern "C" opxy::u32 sdk_project_clear_random(opxy::u32, opxy::u32, opxy::u32) __asm__("sdk_project_clear_random");
 
+#ifdef OPXY_AUX_LFO
+#include "aux_lfo_common.hpp"
+void aux_lfo_restore_modes(const opxy::u8*, opxy::u32);
+const opxy::u8* aux_lfo_mode_bytes();
+#endif
 namespace {
 using opxy::u32;
 using opxy::platform::stock;
@@ -226,6 +231,9 @@ void load_kept(const char* path) {
     bool keeping = false;
     for (u32 i = 0; i < sdk_control_machine_count; ++i)
         keeping = keeping || sdk_control_machines[i].load || sdk_control_machines[i].aux;
+#ifdef OPXY_AUX_LFO
+    keeping = true;
+#endif
     if (!keeping) return;  // nothing to give back: no project I/O
     u32 bytes, crc, length = 0, at = 0, to = 0;
     bool found = false;
@@ -238,6 +246,12 @@ void load_kept(const char* path) {
         found = r.length && kept_section(r, bytes, crc, at, to);
     }
     const Reader r = {found ? length : 0};
+#ifdef OPXY_AUX_LFO
+    u32 lfo_at, lfo_to, lfo_count = 0;
+    const u32 lfo_bytes = aux_lfo::targets * aux_lfo::patterns;
+    if (found && r.member(at, to, "lfoModes", lfo_at, lfo_to)) lfo_count = r.base64(lfo_at, lfo_to, lfo_bytes);
+    aux_lfo_restore_modes(kept, lfo_count);
+#endif
     u32 machines_at, machines_to, aux_at, aux_to;
     const bool machines = found && r.member(at, to, "machines", machines_at, machines_to);
     for (u32 i = 0; i < sdk_control_machine_count; ++i) {
@@ -270,6 +284,9 @@ void load_kept(const char* path) {
 // After a new project: every machine that keeps data gets nothing back, and
 // every aux track has its stock role.
 void forget_kept() {
+#ifdef OPXY_AUX_LFO
+    aux_lfo_restore_modes(nullptr, 0);
+#endif
     sdk_control_forget();
     for (u32 i = 0; i < sdk_control_machine_count; ++i) {
         const opxy::platform::ControlMachine& m = sdk_control_machines[i];
@@ -310,6 +327,19 @@ extern "C" u32 sdk_control_kept_write(void* file) {
         }
     }
     if (held) out.put("\n        }\n      },\n");
+#ifdef OPXY_AUX_LFO
+    const u32 lfo_bytes = aux_lfo::targets * aux_lfo::patterns;
+    const opxy::u8* modes = aux_lfo_mode_bytes();
+    bool have_modes = false;
+    for (u32 i = 0; i < lfo_bytes; ++i) if (modes[i]) have_modes = true;
+    if (have_modes) {
+        if (!held) out.put("    \"open-xy.control\": {\n");
+        out.put("      \"lfoModes\": \"");
+        out.base64(modes, lfo_bytes);
+        out.put("\",\n");
+        ++held;
+    }
+#endif
     // Machines by ID, as the canonical form sorts keys.
     const char* last = nullptr;
     for (u32 n = 0; n < sdk_control_machine_count; ++n) {

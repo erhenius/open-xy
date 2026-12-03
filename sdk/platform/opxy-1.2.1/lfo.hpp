@@ -19,6 +19,9 @@ u32 group_value(u32 track);
 u32 selected_track();
 u32 animate(u32 controller, u32 position, i32 target, u32 duration);
 const char* name(u32 group, u32 slot, u32 flag);
+#ifdef OPXY_AUX_LFO
+const char* aux_name(u32 track, u32 group, u32 slot);
+#endif
 void show(u32 widget);
 i32 step(u32 track, u32 index, i32 value, const i32* event);
 i32 value(u32 project, u32 track, u32 index);

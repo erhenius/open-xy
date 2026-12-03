@@ -1,4 +1,8 @@
 #include "lfo.hpp"
+#ifdef OPXY_AUX_LFO
+#include "aux_lfo_common.hpp"
+extern "C" opxy::u32 sdk_aux_lfo_screen_mode(opxy::u32 track) __asm__("sdk_aux_lfo_screen_mode");
+#endif
 
 namespace {
 using namespace opxy;
@@ -57,6 +61,19 @@ u32 sdk_lfo_icon_slot(u32 slot, u32 enabled) {
 }
 
 const char* sdk_lfo_label(u32 group, u32 slot, u32 flag) {
+#ifdef OPXY_AUX_LFO
+    const u32 track = lfo::selected_track();
+    if (aux_lfo::index(track) < aux_lfo::targets) {
+        const u32 mode = sdk_aux_lfo_screen_mode(track);
+        if (mode == aux_lfo::Gyro || mode == aux_lfo::Mic ||
+            (mode >= aux_lfo::Sine && mode <= aux_lfo::Random)) {
+            // Stock AUX names index fixed four-entry tables. A bad selector
+            // must never index them, even during an intermediate draw.
+            if (group > 2 || slot >= 4) return "-";
+            return lfo::aux_name(track, group, slot);
+        }
+    }
+#endif
     if (group == 0 && slot < parameter_slots) {
         const u32 track = lfo::selected_track();
         const u32 count = track < 8 ? extended(lfo::gui_engine(track)) : 0;

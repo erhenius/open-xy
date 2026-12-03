@@ -478,6 +478,9 @@ extern "C" void sdk_gui_tick() {
                 for (u32 p = 0; p < control::track_parameters; ++p) input.values[u][p] = live(u, p);
             for (u32 u = 0; u < control::all_tracks; ++u) {
                 i32& last = input.values[u][control::track_parameters - 1];
+#ifdef OPXY_AUX_LFO
+                if ((static_cast<u32>(last) & 0xfff00000u) == 0x4af00000u) last = base(u, control::track_parameters - 1);
+#endif
                 if (last == kAuxMark || last == kAuxRelease) last = base(u, control::track_parameters - 1);
             }
             for (u32 i = 0; i < applied_count; ++i)

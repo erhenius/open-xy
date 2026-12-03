@@ -1,3 +1,7 @@
+#ifdef OPXY_AUX_LFO
+#include "aux_lfo_common.hpp"
+extern "C" opxy::u32 sdk_aux_lfo_screen_mode(opxy::u32 track) __asm__("sdk_aux_lfo_screen_mode");
+#endif
 // Stock OS 1.2.1 instrument-track encoders for synths with alternate controls.
 // Each hook replaces a CALL.A of a C function, so stock calls it with the C
 // ABI. A press of an owned synth's encoder selects the position's next
@@ -423,6 +427,16 @@ u32 sdk_param_steps(u32 track, u32 index, u32* scale) {
     // "continuous" (-1) with scale left at its preset (tested on hardware).
     if (m && index >= opxy::page_controls && (track == kSendTracks || track == kSendTracks + 1))
         return 0xffffffffu;
+#ifdef OPXY_AUX_LFO
+    // The instrument Duck classifier (8c0b2634) returns 17 for source,
+    // continuous for amount, hold and release. Keep the caller's stock
+    // scale, detent acceleration, lock editor and GUI-to-audio publication.
+    if ((track == 11 || track == 14 || track == 15) && index >= 24 && index <= 27) {
+        const u32 mode = sdk_aux_lfo_screen_mode(track);
+        if (mode == aux_lfo::Duck || mode == aux_lfo::DuckNote)
+            return index == 24 ? 17u : 0xffffffffu;
+    }
+#endif
     return stock<u32(u32, u32, u32*)>(0x8c0b2468)(track, index, scale);
 }
 

@@ -265,6 +265,9 @@ def configuration(entries=None, layout=None, memory=STANDARD):
     machines = Collection(collection(entries, layout), extensions.check_collection(
         [extensions.extension_at(e['extension']) for e in entries or () if 'extension' in e]),
         {key: e[key] for e in entries or () for key in COLLECTION_INPUTS if key in e})
+    if any(e.id == 'aux_lfo' for e in machines.extensions):
+        from .aux_lfo_profile import configure
+        configure(profile)
     extensions.check_coverage(profile, machines.extensions)
     # The deprecated idle's send hook (send_fx.cpp) reads stock data fast_memory moves at its stock addresses.
     require(not {'idle', data_moves.SERVICE} <= {c for e in machines.extensions for c in e.capabilities},
@@ -615,6 +618,9 @@ UNIT_SERVICES = dict.fromkeys(('sample_machines', 'sample_hooks', 'sample_callba
                                'sample_progress_stock', 'pad_assignment', 'pad_assignment_stock', 'drum_page',
                                'drum_controls_stock', 'sample_slice_clock', 'drum_display_stock', 'sample_overview', 'sample_overview_stock'), 'samples')
 UNIT_SERVICES.update(dict.fromkeys(('players', 'player_hooks'), 'players'))
+AUX_LFO_UNITS = ('aux_lfo_runtime', 'aux_lfo_element', 'aux_lfo_hooks', 'aux_lfo_duck_kernel')
+SDK_UNITS += AUX_LFO_UNITS
+UNIT_SERVICES.update(dict.fromkeys(AUX_LFO_UNITS, 'aux_lfo'))
 UNIT_SERVICES['keyboard_octaves'] = 'octaves'
 # The l2_loader capability's run-time loader, its request, benchmark-status and background-tick hooks
 # (tooling/l2_loader.py).
@@ -753,6 +759,7 @@ def service_users(machines):
             [rom_float.KEY for m in rom_float.users(machines)] +
             (['master_filter'] if any(e.master_processor is not None for e in extensions_of(machines)) else []) +
             (['drumline_page'] if any(e.drumline_page is not None for e in extensions_of(machines)) else []) +
+            (['trackControl', 'auxTrack', 'aux_lfo'] if any(e.id == 'aux_lfo' for e in extensions_of(machines)) else []) +
             (['sampleStudio'] if studio else []) +
             [c for e in extensions_of(machines) for c in extensions.active_capabilities(e)])
 
@@ -785,6 +792,23 @@ def memory_by_owner(directory, machines, profile=None, runtime_members=()):
         share['initialized_bytes'] += initialized
         share['state_bytes'] += state
     return usage
+
+
+def extension_memory(directory, machines, profile):
+    """Exclusive extension allocations contained in the existing SDK total, before alignment."""
+    amounts = {e.id: dict(initialized_bytes=0, state_bytes=0) for e in extensions_of(machines)}
+    private_services = profile.get('extension_private_services', {})
+    for name, machine, step in plan(machines, profile):
+        if machine is not None:
+            continue
+        owner = step.removeprefix('extension:') if step.startswith('extension:') else private_services.get(UNIT_SERVICES.get(step))
+        if owner is None:
+            continue
+        require(owner in amounts, 'Unselected extension owns ' + name)
+        data, state = object_memory(read(Path(directory) / name))
+        amounts[owner]['initialized_bytes'] += data
+        amounts[owner]['state_bytes'] += state
+    return amounts
 
 
 def memory_summary(usage, total, limit):
@@ -1223,7 +1247,7 @@ def adapter_source(folder, m, step, sweep, services, memory=voice_heap.STANDARD)
 
 
 def compile_collection(directory, toolchain, compiler, profile, machines, definitions, version, profiling=True,
-                       sweep=False):
+                       sweep=False, *, aux_lfo_stock=None):
     """Compile every machine and link those that fit (linked_machines), labelled with the
     release version; return the module bytes, report and patched profile."""
     require(type(profiling) is bool and type(sweep) is bool, 'Profiling and sweep must be booleans')
@@ -1293,6 +1317,12 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
         folder = obj.parent
         folder.mkdir(parents=True, exist_ok=True)
         if m is None:
+            if step == 'aux_lfo_duck_kernel':
+                from .aux_lfo_duck_stock import write_asm
+                require(aux_lfo_stock is not None, 'The selected AUX modulation extension needs the authenticated stock OS')
+                path = folder / 'aux_lfo_duck_kernel.s'
+                write_asm(aux_lfo_stock, path)
+                return assemble_unit(path, obj)
             source = sdk_unit if input_features else plain_sdk_unit
             return build_sdk_unit(gcc, tools, source(folder, step), obj, sdk_asm)
         if step.startswith('source:'):
@@ -1356,6 +1386,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
                   cxx_flags=[*CXX_FLAGS, *defines], profiling=profiling, benchmark_cases=benchmark.cases(linked, sweep),
                   **({'benchmark_sweep': True} if sweep else {}),
                   sizes=sizes, memory=usage, module_bytes=module_bytes(profile), audio_stack_bytes=stack,
+                  **({'extension_memory': extension_memory(directory, linked, profile)} if extensions_of(linked) else {}),
                   reserved_bytes=profile['reserved_bytes'],
                   module_sha256=sha(module), elf_sha256=sha(read(directory / 'module.elf')), hooks=hooks,
                   objects=object_owners(linked, profile, runtime_members), patches=patch_profile['patches'],
@@ -1548,14 +1579,18 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
     extension_defines = tuple(defines) + (() if input_features else ('-DOPXY_PLAIN_EXTENSIONS',))
 
     def source(folder, step):
+        unit_defines = defines
+        if 'aux_lfo' in services and step in ('aux_tracks', 'synth_controls', 'track_control', 'track_control_project',
+                                               'synth_pages', 'lfo', 'lfo_stock'):
+            unit_defines = (*defines, '-DOPXY_AUX_LFO')
         def cxx(path):
-            return 'cxx', str(path), includes(), defines
+            return 'cxx', str(path), includes(), unit_defines
         if split and step in SPLIT_UNITS:
             return 'cxx', str(SPLIT_UNITS[step]), includes(), (*defines, '-ffunction-sections')
         def extension_cxx(path, extra=()):
             return 'cxx', str(path), includes() + list(extra), extension_defines
         if not overlay and step == 'aux_tracks':
-            return 'cxx', TEMPLATES + 'aux_tracks.cpp', includes(), tuple(defines) + ('-DOPXY_STOCK_AUX_MENU',)
+            return 'cxx', TEMPLATES + 'aux_tracks.cpp', includes(), tuple(unit_defines) + ('-DOPXY_STOCK_AUX_MENU',)
         if not overlay and step == 'aux_hooks':
             return 'as', TEMPLATES + 'aux_hooks.s', ('--defsym', 'OPXY_STOCK_AUX_MENU=1')
         if step == 'telemetry_protocol':
@@ -1898,6 +1933,9 @@ def check_module(directory, tools, profile, machines, profiling=True, runtime_me
     execute([tools['objcopy'], '-O', 'binary', elf, directory / 'module.bin'])
     require(read(directory / 'module.bin') == module, 'Independent ELF extraction disagrees')
     disassembly = execute([tools['objdump'], '-h', '-dr', elf])
+    if 'aux_lfo' in active_services(profile, service_users(machines)):
+        from .aux_lfo_review import recognize_duck
+        disassembly = recognize_duck(disassembly, profile, symbols, module, allocated['.text'])
     # The startup label thunk uses Blackfin+ absolute CALL/JUMP forms objdump
     # cannot decode; its exact bytes are checked against the stock targets.
     label = symbols[startup_label.SYMBOL]
@@ -2360,7 +2398,7 @@ def verification(stock, catalog, package, toolchain, compiler, *, require_record
     with tempfile.TemporaryDirectory(prefix='opxy-verify-') as temporary:
         temporary = Path(temporary)
         module, report, patch_profile = compile_collection(temporary, toolchain, compiler, profile, machines,
-                                                           definitions, package_version(package), profiling, sweep)
+                                                           definitions, package_version(package), profiling, sweep, **({'aux_lfo_stock': stock} if 'aux_lfo' in profile['services'] else {}))
         require(report['profiling'] is profiling, 'Compile profiling differs from manifest')
         expected_assets = prepare_assets(catalog, profile, linked_in(machines, report))
         expected_assets['os.ldr'] = assemble(stock, module, patch_profile, profile, len(profile['patches']),
@@ -2415,12 +2453,13 @@ def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layou
     require(sha(stock) == profile['stock_sha256'], 'Stock OS hash mismatch')
     catalog = read(Path(stock_content) / 'op1_factory.json')
     require(sha(catalog) == profile['stock_catalog_sha256'], 'Stock catalog hash mismatch')
-    output = fresh_output(out, overwrite, [toolchain, compiler, stock_os, stock_content, *(m.root for m in machines)])
+    output = fresh_output(out, overwrite, [toolchain, compiler, stock_os, stock_content, *(m.root for m in machines),
+                                                            *(e.root for e in extensions_of(machines))])
     analysis = output / 'analysis'
     analysis.mkdir()
     version = startup_label.release_version()
     module, report, patch_profile = compile_collection(analysis, toolchain, compiler, profile, machines,
-                                                       definitions, version, profiling, sweep)
+                                                       definitions, version, profiling, sweep, **({'aux_lfo_stock': stock} if 'aux_lfo' in profile['services'] else {}))
     prepared = prepare_assets(catalog, profile, linked_in(machines, report))
     prepared['os.ldr'] = assemble(stock, module, patch_profile, profile, len(profile['patches']),
                                   set(report['services']), profiling)
@@ -2480,8 +2519,8 @@ def main(argv=None, command=None):
     else:
         parser.add_argument('--out', type=Path, required=True)
         add_overwrite_argument(parser)
+    parser.add_argument('--stock-os', type=Path, required=command != 'compile')
     if command != 'compile':
-        parser.add_argument('--stock-os', type=Path, required=True)
         parser.add_argument('--stock-content', type=Path, default=STOCK_CONTENT,
                             help="the folder holding op1_factory.json (default: this repository's copy)")
     if command != 'verify':  # a package records its own collection
@@ -2527,7 +2566,7 @@ def main(argv=None, command=None):
             output = fresh_output(args.out, args.overwrite, [*tools, *(m.root for m in machines)])
             _module, report, _patches = compile_collection(output, *tools, profile, machines, definitions,
                                                            startup_label.release_version(), args.profiling == 'on',
-                                                           sweep)
+                                                           sweep, aux_lfo_stock=read(args.stock_os) if args.stock_os else None)
             print(json.dumps(report['sizes'], indent=2))
             print('Memory ' + memory_summary(report['memory'], report['sizes']['allocated_span_bytes'],
                                             report['module_bytes']))
