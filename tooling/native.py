@@ -265,6 +265,9 @@ def configuration(entries=None, layout=None, memory=STANDARD):
     machines = Collection(collection(entries, layout), extensions.check_collection(
         [extensions.extension_at(e['extension']) for e in entries or () if 'extension' in e]),
         {key: e[key] for e in entries or () for key in COLLECTION_INPUTS if key in e})
+    if any(e.id == 'bar_controls' for e in machines.extensions):
+        from .bar_controls_profile import configure
+        configure(profile)
     extensions.check_coverage(profile, machines.extensions)
     # The deprecated idle's send hook (send_fx.cpp) reads stock data fast_memory moves at its stock addresses.
     require(not {'idle', data_moves.SERVICE} <= {c for e in machines.extensions for c in e.capabilities},
@@ -738,6 +741,7 @@ def service_users(machines):
             (['checkpointControl'] if checkpoint and control else []) + ['trackControl' for m in machines if track_control(m)] +
             ['auxTrack' for m in machines if track_control(m) and track_control(m).get('aux')] +
             ['hidePages' for m in machines if 'hidePages' in m.definition] +
+            ['bar_controls' for e in extensions_of(machines) if e.id == 'bar_controls'] +
             ['padMix' for m in machines if pad_mix(m)] +
             (['motion'] if any(e.motion for e in extensions_of(machines)) else []) +
             (['inputMonitor'] if any('monitor_input' in e.actions for e in extensions_of(machines)) else []) +
@@ -785,6 +789,23 @@ def memory_by_owner(directory, machines, profile=None, runtime_members=()):
         share['initialized_bytes'] += initialized
         share['state_bytes'] += state
     return usage
+
+
+def extension_memory(directory, machines, profile):
+    """Exclusive extension allocations contained in the existing SDK total, before alignment."""
+    amounts = {e.id: dict(initialized_bytes=0, state_bytes=0) for e in extensions_of(machines)}
+    private_services = profile.get('extension_private_services', {})
+    for name, machine, step in plan(machines, profile):
+        if machine is not None:
+            continue
+        owner = step.removeprefix('extension:') if step.startswith('extension:') else private_services.get(UNIT_SERVICES.get(step))
+        if owner is None:
+            continue
+        require(owner in amounts, 'Unselected extension owns ' + name)
+        data, state = object_memory(read(Path(directory) / name))
+        amounts[owner]['initialized_bytes'] += data
+        amounts[owner]['state_bytes'] += state
+    return amounts
 
 
 def memory_summary(usage, total, limit):
@@ -1356,6 +1377,7 @@ def compile_collection(directory, toolchain, compiler, profile, machines, defini
                   cxx_flags=[*CXX_FLAGS, *defines], profiling=profiling, benchmark_cases=benchmark.cases(linked, sweep),
                   **({'benchmark_sweep': True} if sweep else {}),
                   sizes=sizes, memory=usage, module_bytes=module_bytes(profile), audio_stack_bytes=stack,
+                  **({'extension_memory': extension_memory(directory, linked, profile)} if extensions_of(linked) else {}),
                   reserved_bytes=profile['reserved_bytes'],
                   module_sha256=sha(module), elf_sha256=sha(read(directory / 'module.elf')), hooks=hooks,
                   objects=object_owners(linked, profile, runtime_members), patches=patch_profile['patches'],
@@ -1567,6 +1589,9 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
             extension = next(e for e in extensions_of(machines) if e.id == chosen)
             return ('cxx', str(extensions.generate_extension(folder, extension)), includes() + [str(extension.root)],
                     () if input_features else ('-DOPXY_PLAIN_EXTENSIONS',))
+        if step == 'project_companion' and 'bar_controls' in services:
+            from .bar_controls_profile import companion_unit
+            return cxx(companion_unit(ROOT / TEMPLATES, folder))
         if step == 'master_filter_collection':
             return cxx(extensions.generate_master_collection(folder, extensions_of(machines)))
         if step == 'extension_runtime':
@@ -2415,7 +2440,8 @@ def build(out, toolchain, compiler, stock_os, stock_content, entries=None, layou
     require(sha(stock) == profile['stock_sha256'], 'Stock OS hash mismatch')
     catalog = read(Path(stock_content) / 'op1_factory.json')
     require(sha(catalog) == profile['stock_catalog_sha256'], 'Stock catalog hash mismatch')
-    output = fresh_output(out, overwrite, [toolchain, compiler, stock_os, stock_content, *(m.root for m in machines)])
+    output = fresh_output(out, overwrite, [toolchain, compiler, stock_os, stock_content, *(m.root for m in machines),
+                                                            *(e.root for e in extensions_of(machines))])
     analysis = output / 'analysis'
     analysis.mkdir()
     version = startup_label.release_version()
@@ -2563,3 +2589,8 @@ def main(argv=None, command=None):
         if created and args.out.exists():
             shutil.rmtree(args.out)
         return 1
+
+
+# Allocate BAR input units only in selections carrying the extension.
+SDK_UNITS += ('bar_controls', 'bar_controls_hooks', 'bar_controls_display', 'bar_dense_probe')
+UNIT_SERVICES.update(dict.fromkeys(('bar_controls', 'bar_controls_hooks', 'bar_controls_display', 'bar_dense_probe'), 'bar_controls'))
