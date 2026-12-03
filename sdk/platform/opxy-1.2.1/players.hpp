@@ -22,6 +22,14 @@ struct PlayerInput {
 };
 // A linked player. In a browser kit an unselected player's lookup resolves to
 // a function returning null.
+struct PlayerEditor {
+    const void* const* vtable;
+    PlayerEditor* next;
+    void (*init)(u32 track);
+    bool (*click)(u32 track,u32 encoder);
+    bool (*turn)(u32 track,u32 encoder,i32 detents,bool shift);
+};
+void register_player_editor(PlayerEditor* editor);
 struct Player {
     const char* type_id;     // absolute symbol: the player's stock type, supplied at link time
     const char* name;
@@ -32,6 +40,7 @@ struct Player {
     bool paged;              // a press switches the page between the first four and the last four
     bool clicks;             // "press": "click": encoder 4's press is only a click, never stock's toggle
     const PlayerShift* shift;  // its shift row, or null
+    i32 (*enum_turn)(u32 slot,i32 word,u32 choices,i32 detents);
     u32 type() const { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(type_id)); }
 };
 struct Record;
@@ -64,6 +73,7 @@ static inline opxy::player::Controls player_controls(void* object) { return sdk_
 #else
 opxy::player::Controls player_controls(void* object);
 #endif
+void player_clock_pending(void* object,bool pending);
 // Appends one chord record that stock plays from the next step and releases
 // with the key `root`; drops the plan when the object already holds eight.
 void play_plan(void* object, u32 root, const opxy::player::Plan& plan);
