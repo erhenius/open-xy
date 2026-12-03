@@ -108,9 +108,9 @@ PLAYER_DRAWING_SDK = (1, 26)
 # where the OP-XY shows definition.json's `name`. MACHINE_TITLE_SDK is the one place to
 # renumber it, with the "SDK 1.32" text of docs/api.md and tests/test_machine_title.py.
 MACHINE_TITLE_SDK = (1, 32)
+# 1.33 adds Input::read_stored to the GUI track-control callback.
 # 1.34 lets a machine of any kind run its own float operations and maths functions in the chip's
-# boot ROM (resources.romFloat, tooling/rom_float.py; ROM_FLOAT_SDK in definitions.py). 1.33 is
-# left to open drafts that claim it.
+# boot ROM (resources.romFloat, tooling/rom_float.py; ROM_FLOAT_SDK in definitions.py).
 # 1.35 lets an active AUX controller offer its registered screen on instrument frames.
 SDK_VERSION = (1, 35)
 # The stock samplers a sample engine forks (machine.json `base`), by their stock pages:

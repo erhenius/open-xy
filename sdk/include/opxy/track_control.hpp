@@ -86,6 +86,9 @@ struct Input {
     // track turned keeps its turns between ticks.
     u32 turn_count;
     Turn turns[turn_capacity];
+    // SDK 1.33: during control(), read one saved word of the current
+    // instrument pattern. On failure, leave value untouched.
+    bool (*read_stored)(u32 track, u32 index, i32& value);
 };
 
 // GUI frame on the selected instrument's engine (module 0), envelope (1) or
