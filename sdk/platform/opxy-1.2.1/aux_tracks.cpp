@@ -57,6 +57,7 @@
 //   (8d5b59a0) and lowers the gate (8d5b5f78(0)) once.
 #include "track_control.hpp"
 #include "stock.hpp"
+#include "panel_events.hpp"
 #include "stock_browser.hpp"
 #include "synth_controls.hpp"
 
@@ -571,11 +572,19 @@ u32 sdk_aux_key(u32 controller, const u32* event) {
     const u32 key = event[0];
     if (key >= 6 && key <= 9) {
         if (key == 9 && m->shared_lfo) return 0;
-        if (key == 6) stock<void(u32, u32)>(0x8c08f74c)(controller, 0);
+        const bool custom = sdk_aux.gesture && sdk_aux.gesture(track, AuxGesture::page, key, nullptr);
+        if (custom) {
+            for (u32 other = 22; other < 50; ++other)
+                if (stock<u32(u32)>(0x8d5b7d7c)(other)) return 0;
+            sdk_aux.gesture(track, AuxGesture::leave_page, key, nullptr);
+        }
+        if (key == 6 || (custom && key <= 8)) stock<void(u32, u32)>(0x8c08f74c)(controller, 0);
         sdk_synth_queue_page_key(track, key - 5);
         return 1;
     }
-    return key >= 10 && key <= 13 && owns_page(track) ? 2 : 0;
+    if (key < 10 || key > 13 || !owns_page(track)) return 0;
+    if (sdk_aux.gesture) sdk_aux.gesture(track, AuxGesture::click, key - 10, nullptr);
+    return 2;
 }
 
 // Before stock translates a tab to CV parameter indices. The SDK editor
@@ -583,7 +592,9 @@ u32 sdk_aux_key(u32 controller, const u32* event) {
 u32 sdk_aux_machine_turn(u32, u32 encoder, u32 event) {
     const u32 track = byte(kSelectedTrack);
     if (!owns_page(track)) return 0;
-    if (encoder < 8) sdk_effect_turn(kProject, track, encoder % 4, event);
+    if (encoder < 8 && !(sdk_aux.gesture && sdk_aux.gesture(track, AuxGesture::turn, encoder % 4,
+                                                             reinterpret_cast<const i32*>(event))))
+        sdk_effect_turn(kProject, track, encoder % 4, event);
     return 1;
 }
 
@@ -666,7 +677,17 @@ void aux_forget() {
 // companion and synth_controls.cpp, a shared unit, reach this service through
 // these pointers only.
 void sdk_aux_startup() {
-    sdk_aux = AuxService{aux_engine, aux_tick, aux_kept, aux_restore, aux_forget};
+    sdk_aux = AuxService{aux_engine, aux_tick, aux_kept, aux_restore, aux_forget, nullptr};
     sdk_aux_engine = aux_engine;
     sdk_aux_owns_page = owns_page;
+}
+
+// Same queue site and continuation used by the extensions service. Only one
+// handler is installed. A build with extensions uses their chord router first.
+extern "C" u32 sdk_panel_key_queue(const u32*) __asm__("sdk_panel_key_queue");
+u32 sdk_panel_key_queue(const u32* event) {
+    if (!sdk_panel_event || !sdk_panel_event(event[1] ? PanelEvent::key_down : PanelEvent::key_up,
+                                             byte(kSelectedTrack), event[0]))
+        stock<void(const u32*)>(0x8c0b5d58)(event);
+    return 0x08023c78;
 }

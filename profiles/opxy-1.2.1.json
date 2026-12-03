@@ -216,6 +216,10 @@
     "extensions": [
       "extension"
     ],
+    "aux_midi_control": ["midiControl"],
+    "aux_pitch_contact": ["pitchPad"],
+    "panel_keys": ["panelKeys"],
+    "panel_key_queue": ["extension", "panelKeys"],
     "live_input": [
       "live_input"
     ],
@@ -2241,8 +2245,9 @@
       "length": 12,
       "before": "ffe3eafd00da0208783c0000",
       "symbol": "sdk_extensions_key_queue",
+      "symbols": {"extensions": "sdk_extensions_key_queue", "panel_keys": "sdk_panel_key_queue"},
       "call": true,
-      "service": "extensions",
+      "service": "panel_key_queue",
       "events": [
         "queued_control"
       ]
@@ -3178,6 +3183,28 @@
       "after": "0000040805300400",
       "service": "l2_wide",
       "build": true
+    },
+    {
+      "kind": "hook",
+      "name": "AUX controller parameter CC dispatch",
+      "address": "0x8d58e818",
+      "file_offset": "0x1c5a74",
+      "length": 4,
+      "before": "ffe3dbfe",
+      "symbol": "sdk_aux_midi_control",
+      "call": true,
+      "service": "aux_midi_control"
+    },
+    {
+      "kind": "hook",
+      "name": "Physical pitch-pad contact dispatch",
+      "address": "0x8d5b27f6",
+      "file_offset": "0x1e9a4e",
+      "length": 4,
+      "before": "ffe37526",
+      "symbol": "sdk_aux_pitch_contact",
+      "call": true,
+      "service": "aux_pitch_contact"
     }
   ],
   "compiler": "bfin-elf-gcc 8.0.0 (deanm1278/blackfin-plus-gnu e4408a1) + toolchain/gcc patches",

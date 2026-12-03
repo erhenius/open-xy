@@ -481,7 +481,7 @@ def check_profile(profile):
     """Every extension hook names the events it feeds, and every event has a site."""
     known, fed = set(events()), set()
     for patch in profile['patches']:
-        if patch.get('service') == 'extensions':
+        if patch.get('service') == 'extensions' or 'extensions' in patch.get('symbols', {}):
             listed = patch.get('events')
             require(patch['kind'] == 'hook' and isinstance(listed, list) and listed and
                     len(set(listed)) == len(listed) and set(listed) <= known,

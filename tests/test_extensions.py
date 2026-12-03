@@ -207,7 +207,7 @@ class Extensions(unittest.TestCase):
         monitor = Extension('monitor', PROBE, (), ('monitor_input',), {})
         machines = native.Collection([fixture('probesynth')], [monitor])
         services = native.active_services(config(), native.service_users(machines))
-        self.assertEqual(services, {'extensions', 'input_monitor', 'input_audio', 'input_overlay', 'aux_menu', 'motion_runtime'})
+        self.assertEqual(services, {'extensions', 'panel_key_queue', 'input_monitor', 'input_audio', 'input_overlay', 'aux_menu', 'motion_runtime'})
         steps = {step for _, _, step in native.plan(machines)}
         self.assertIn('input_monitor_audio', steps)
         self.assertIn('input_monitor_ui', steps)

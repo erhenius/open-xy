@@ -40,6 +40,20 @@ def map_stock(folder):
 
 
 class KeyQueueHook(unittest.TestCase):
+    def test_panel_and_extension_share_one_queue_site(self):
+        from tooling.firmware import active_services, hook_symbol, patch_active
+        from tooling.pipeline import config
+        profile = config()
+        records = [p for p in profile['patches'] if p.get('address') == '0x8c0b6184']
+        self.assertEqual(len(records), 1)
+        patch = records[0]
+        for features, expected in ((['auxTrack'], None), (['panelKeys', 'auxTrack'], 'sdk_panel_key_queue'),
+                                   (['extension'], 'sdk_extensions_key_queue'),
+                                   (['panelKeys', 'auxTrack', 'extension'], 'sdk_extensions_key_queue')):
+            with self.subTest(features=features):
+                active = active_services(profile, features)
+                self.assertEqual(hook_symbol(patch, active) if patch_active(patch, active) else None, expected)
+
     def test_queued_event_keeps_absolute_call_and_exact_nop_padding(self):
         from tooling.firmware import hook_instruction, hook_target
         from tooling.pipeline import config

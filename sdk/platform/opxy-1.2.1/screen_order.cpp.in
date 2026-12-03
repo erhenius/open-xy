@@ -3,9 +3,11 @@
 // collection's startup glue.
 #include "screen_order.hpp"
 #include "instrument_screen.hpp"
+#include "panel_events.hpp"
 #include "stock.hpp"
 
 extern "C" {
+bool (*sdk_panel_event)(opxy::platform::PanelEvent, opxy::u32, opxy::u32) = nullptr;
 opxy::u32 sdk_screen_activation(opxy::u32, opxy::u32) __asm__("sdk_screen_activation");
 opxy::u32 (*sdk_screen_substitute)(opxy::u32) __asm__("sdk_screen_substitute");
 void (*sdk_instrument_screen)(opxy::u32, opxy::platform::InstrumentScreenOffer&) = nullptr;
@@ -19,11 +21,16 @@ opxy::u32 sdk_screen_sample_page() __asm__("sdk_screen_sample_page");
 namespace {
 opxy::platform::ScreenOrder<@PAGE_LIMIT@> order;
 opxy::platform::ScreenActivation activation;
+bool omit_track_menu;
+bool next_visible(opxy::platform::ScreenCursor& cursor, bool more) {
+    if (more && omit_track_menu && cursor.page == 74 && order.from != 74) return order.next_slot(cursor);
+    return more;
+}
 }
 
 // selected is the page stock selected for this frame.
 opxy::u32 sdk_screen_next(opxy::platform::ScreenCursor* cursor, opxy::u32 selected) {
-@INPUT_FRAME_CALL@    if (cursor->page != 0) return order.next_slot(*cursor);
+@INPUT_FRAME_CALL@    if (cursor->page != 0) return next_visible(*cursor, order.next_slot(*cursor));
     // Once a frame, at its first slot: the sends' effect controls 5..8.
     sdk_send_refresh();
     // The player publishes keyboard and Shift state even on another page.
@@ -36,7 +43,8 @@ opxy::u32 sdk_screen_next(opxy::platform::ScreenCursor* cursor, opxy::u32 select
     const opxy::u32 more = order.advance(*cursor, selected, substitute, sdk_screen_owned, sdk_sample_screen, instrument);
     activation.select(order.to ? order.to : order.promoted);
     if (offer.selected) offer.selected(offer.track, instrument && order.to == offer.page);
-    return more;
+    omit_track_menu = instrument && order.to == offer.page && offer.hide_track_menu && offer.hide_track_menu();
+    return next_visible(*cursor, more);
 }
 
 // This frame's sample engine's own screen, or 0.

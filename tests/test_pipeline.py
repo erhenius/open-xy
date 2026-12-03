@@ -89,7 +89,7 @@ class Services(unittest.TestCase):
         self.assertEqual(active_services(profile, ['synth', 'effect']), set())
         self.assertEqual(active_services(profile, ['sample']), {'samples', 'octaves'})
         self.assertEqual(active_services(profile, ['drum']), {'samples', 'octaves', 'drums'})
-        self.assertEqual(active_services(profile, ['synth', 'extension']), {'extensions'})
+        self.assertEqual(active_services(profile, ['synth', 'extension']), {'extensions', 'panel_key_queue'})
         from tooling.extensions import extension_at
         from tooling.pipeline import ROOT
         probe = extension_at(ROOT / 'tests/fixtures/extension_probe')

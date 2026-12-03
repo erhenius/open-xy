@@ -26,12 +26,12 @@ void restore(u32 track, u32 pattern, const i32* values) {
 }
 extern "C" {
 const ControlMachine control_machines[] = {
-    {nullptr, available, nullptr, nullptr, "first", 4, save_first, load_first, true, 0, nullptr, {}, false},
-    {nullptr, available, nullptr, nullptr, "second", 4096, save_second, load_second, true, 0, nullptr, {}, false}
+    {nullptr, available, nullptr, nullptr, "first", 4, save_first, load_first, true, 0, nullptr, {}, false, 0, false, 0},
+    {nullptr, available, nullptr, nullptr, "second", 4096, save_second, load_second, true, 0, nullptr, {}, false, 0, false, 0}
 };
 const ControlMachine* sdk_control_machines = control_machines;
 u32 sdk_control_machine_count = 2;
-AuxService sdk_aux = {nullptr, nullptr, kept, restore, nullptr};
+AuxService sdk_aux = {nullptr, nullptr, kept, restore, nullptr, nullptr};
 void sdk_control_forget() { ++forgotten; }
 }
 namespace opxy { namespace platform { void control_loaded(const ControlMachine&) { ++resets; } }}

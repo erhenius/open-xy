@@ -72,6 +72,8 @@
 #include "stock.hpp"
 #include "synth_controls.hpp"
 #include "benchmark.hpp"
+#include <opxy/control_panel.hpp>
+#include "panel_events.hpp"
 
 namespace {
 using opxy::i32;
@@ -211,12 +213,17 @@ const ControlMachine* owner(u32 track) {
     return nullptr;
 }
 
+} // namespace
+namespace {
 struct ScreenProvider {
     const ControlMachine* machine;
     u32 host;
     control::InstrumentScreen hooks;
+    control::InstrumentInput input;
 };
 ScreenProvider screen;
+#include "panel_input.inc"
+#include "aux_input.inc"
 
 void bind_screen(const ScreenProvider& next);
 
@@ -231,22 +238,35 @@ void offer_screen(u32 selected, InstrumentScreenOffer& offer) {
     }
     const u32 track = selected_track();
     offer.track = track;
-    offer.selected = screen.hooks.selected;
-    if (!selected || track >= control::tracks || top_controller_vtable() != kInstrumentController) return;
+    offer.selected = frame_decided;
+    offer.hide_track_menu = screen.input.hide_track_menu;
     const u32 module = word(kInstrumentPage);
-    if (module > 2 || selected == screen.machine->page_id()) return;
-    const auto key = stock<u32(u32)>(0x8d5b7d7c);
+    if (!selected || track >= control::tracks || module > 2 || selected == screen.machine->page_id()) {
+        instrument_hold = {};
+        return;
+    }
+    if (!instrument_frame(track, module, selected)) return;
+    namespace panel = control::panel;
     u32 held = 0;
     for (u32 t = 0; t < control::tracks; ++t)
-        if (key(14 + t)) held |= 1u << t;
-    const control::InstrumentFrame frame{track, selected, module, held, shift_held(), key(1) != 0, key(2) != 0};
+        if (panel::track_held(t)) held |= 1u << t;
+    const control::InstrumentFrame frame{track, selected, module, held, panel::shift_held(),
+                                        panel::held(panel::Key::tempo), panel::held(panel::Key::instrument)};
     if (screen.hooks.request(frame)) offer.page = screen.machine->page_id();
 }
 
 void bind_screen(const ScreenProvider& next) {
-    if (screen.machine == next.machine && screen.host == next.host &&
-        screen.hooks.request == next.hooks.request && screen.hooks.selected == next.hooks.selected) return;
-    if (screen.hooks.selected) screen.hooks.selected(control::all_tracks, false);
+    const bool same = screen.machine == next.machine && screen.host == next.host &&
+        screen.hooks.request == next.hooks.request && screen.hooks.selected == next.hooks.selected;
+    if (!same) {
+        instrument_hold = {};
+        frame_decided(control::all_tracks, false);
+    }
+    if (!same || screen.input.key_mask != next.input.key_mask || screen.input.key != next.input.key)
+        deliverable_keys = 0;
+    // Keep consuming releases across owner changes, including while no screen is registered.
+    sdk_panel_event = next.input.press || next.input.turn || next.input.key || next.input.scrambled ||
+        next.input.hide_track_menu || claimed_keys ? panel_event : nullptr;
     screen = next;
     sdk_instrument_screen = screen.machine ? offer_screen : nullptr;
 }
@@ -256,14 +276,73 @@ Applied* find(u32 track, u32 index) {
     return nullptr;
 }
 
-// Applies the stored writes of the machine on `host`: in range, not on its own
-// track, in order.
+// Side information only for conditional entries in the shared, ordered store queue.
+struct GuardedStore {
+    u32 position, project, scene, host_block, block, engine, filter;
+    const ControlMachine* machine;
+    control::Entry entry;
+    i32 expected;
+    control::StoreResult result;
+};
+GuardedStore guards[control::store_capacity];
+u32 guard_count;
+
+u32 pattern_block(u32 track) { return stock<u32(u32)>(0x8d587708)(track); }
+
+bool store_if_current(u32 track, u32 index, i32 expected, i32 value, control::StoreResult result) {
+    if (!input.store_if_current || !result || track >= control::tracks || track == input.track ||
+        index >= control::track_parameters || expected < 0 || value < 0 || input.muted ||
+        overlay.stored_count >= control::store_capacity || guard_count >= control::store_capacity ||
+        word(kProjectLoading)) return false;
+    const u32 project = word(0x840a0524);
+    if (!project || !hosts[input.track] || owner(input.track) != hosts[input.track] || muted(input.track)) return false;
+    const u32 host_block = pattern_block(input.track), block = pattern_block(track);
+    if (!host_block || !block || stored_word(block, index) != expected) return false;
+    const u32 position = overlay.stored_count;
+    if (!control::store(overlay, track, index, value)) return false;
+    guards[guard_count++] = GuardedStore{position, project, byte(project + 6), host_block,
+                                         block, word(block + 0x18), word(block + 0x28), hosts[input.track],
+                                         overlay.stored[position], expected, result};
+    return true;
+}
+
+bool still_current(u32 host, const control::Entry& e, const GuardedStore& g) {
+    return !word(kProjectLoading) && word(0x840a0524) == g.project && byte(g.project + 6) == g.scene &&
+           hosts[host] == g.machine && owner(host) == g.machine && !muted(host) && pattern_block(host) == g.host_block &&
+           pattern_block(e.track) == g.block && word(g.block + 0x18) == g.engine &&
+           word(g.block + 0x28) == g.filter && stored_word(g.block, e.index) == g.expected;
+}
+
+void apply_guarded(const GuardedStore& g) {
+    const control::Entry& e = g.entry;
+    *at<i32>(g.block + 0x3864 + e.index * 4) = e.value;
+    if (lock_holds(e.track, e.index)) return;
+    if (Applied* a = find(e.track, e.index)) {
+        if (a->underlying == g.expected) a->underlying = e.value;
+        if (live(e.track, e.index) == a->written) return;
+    }
+    // A sequenced packed Shift row can differ from storage without setting a
+    // raw-word lock bit. Leave any diverging live word to its current owner.
+    // The live setter publishes the word without recording a sequencer lock.
+    if (live(e.track, e.index) == g.expected) live_set(e.track, e.index, e.value);
+}
+
+// Guarded and ordinary stores share one ordered queue and tick budget.
 void store(u32 host) {
+    u32 next = 0;
     for (u32 i = 0; i < overlay.stored_count; ++i) {
+        if (next < guard_count && guards[next].position == i) {
+            const GuardedStore& g = guards[next++];
+            const bool applied = (!overlay.stored_context_current || overlay.stored_context_current()) &&
+                                 still_current(host, g.entry, g);
+            if (applied) apply_guarded(g);
+            g.result(host, g.entry.track, g.entry.index, g.expected, g.entry.value, applied);
+            continue;
+        }
         const control::Entry& e = overlay.stored[i];
         if (e.track >= control::tracks || e.index >= control::track_parameters || e.track == host) continue;
         const i32 value = e.value < 0 ? 0 : e.value;
-        *at<i32>(stock<u32(u32)>(0x8d587708)(e.track) + 0x3864 + e.index * 4) = value;
+        *at<i32>(pattern_block(e.track) + 0x3864 + e.index * 4) = value;
         if (lock_holds(e.track, e.index)) continue;
         param_set(kProject, e.track, e.index, value);
         opxy::platform::control_stock_set(e.track, e.index, value);
@@ -368,6 +447,20 @@ extern "C" bool sdk_control_turn_offer(u32 track, u32 slot, const i32* event) {
     return true;
 }
 
+namespace opxy { namespace control { namespace panel {
+u32 selected_track() { return platform::selected_track(); }
+u32 instrument_module() { return platform::word(platform::kInstrumentPage); }
+bool instrument_track_active() {
+    return !platform::word(kProjectLoading) && platform::byte(platform::kSelectedTrack) < tracks;
+}
+bool shift_held() { return platform::shift_held(); }
+bool held(Key key) {
+    const u32 n = static_cast<u32>(key);
+    if (key != Key::tempo && key != Key::instrument && (n < 10 || n > 21)) return false;
+    return platform::stock<u32(u32)>(0x8d5b7d7c)(n) != 0;
+}
+}}}
+
 extern "C" i32 sdk_control_display(u32 index) {
     const u32 track = selected_track();
     return track < control::all_tracks && index < control::display_words ? shown_words[track][index] : 0;
@@ -411,11 +504,65 @@ extern "C" i32 sdk_lfo_held_amount(u32 track, u32 index, i32 stock_amount) {
     return static_cast<i32>(held << 16);
 }
 
+namespace {
+u32 current_host_block(u32 slot) {
+    const u32 host = input.track;
+    if (!input.read_stored || input.muted || host >= control::all_tracks || slot >= kEngineControls ||
+        word(kProjectLoading) || !word(0x840a0524) || !hosts[host] || owner(host) != hosts[host] ||
+        !(hosts[host]->aux & (1u << host)) || muted(host)) return 0;
+    return pattern_block(host);
+}
+}
+bool opxy::control::host_has_locks(u32 slot) {
+    const u32 block = current_host_block(slot);
+    if (!block) return false;
+    for (u32 step = 0; step < 128; ++step)
+        if (word(block + 0x2c58 + step * 8) & (1u << slot)) return true;
+    return false;
+}
+bool opxy::control::host_lfo_targets(u32 slot) {
+    if (input.track != kHeldTrack) return false;
+    const u32 block = current_host_block(slot);
+    if (!block || !hosts[input.track]->shared_lfo || !byte(block + 0x24)) return false;
+    return (word(kTelemetry + kHeldId*4) & 0xffff0000u) == (kHeldTag | (slot << 16));
+}
+bool opxy::control::edit_host_parameter(u32 slot, i32 value) {
+    if (value < 0 || byte(kSelectedTrack) != input.track) return false;
+    const u32 block = current_host_block(slot);
+    if (!block) return false;
+    *at<i32>(block + 0x3864 + slot * 4) = value;
+    param_set(kProject, input.track, slot, value);
+    return true;
+}
+bool opxy::control::read_instrument_words(u32 t, const u32* slots, u32 count, i32* values, u32& filter) {
+    if (!count || count > track_parameters || !slots || !values || t >= tracks ||
+        word(kProjectLoading) || t != byte(kSelectedTrack)) return false;
+    const u32 p = word(0x840a0524), block = p ? pattern_block(t) : 0;
+    if (!block) return false;
+    const u32 scene = byte(p+6), model = word(block+0x28);
+    i32 pending[track_parameters];
+    for (u32 i = 0; i < count; ++i) {
+        if (slots[i] >= track_parameters) return false;
+        pending[i] = stored_word(block, slots[i]);
+    }
+    if (word(kProjectLoading) || byte(kSelectedTrack) != t || word(0x840a0524) != p ||
+        byte(p+6) != scene || pattern_block(t) != block || word(block+0x28) != model) return false;
+    for (u32 i = 0; i < count; ++i) values[i] = pending[i];
+    filter = model;
+    return true;
+}
+
+#include "physical_input.inc"
+#include "controller_project.inc"
+#include "controller_files.inc"
+
 // A machine that keeps data with projects is reset here, before control_load, and
 // on arrival only when no load has reset it since startup: its state is the
 // project's, through every pattern change. By table index (at most 31, the chooser's).
 u32 started_machines;
 void opxy::platform::control_loaded(const ControlMachine& machine) {
+    for (auto& assignment : assignments)
+        if (assignment.machine == &machine) assignment = {};
     if (machine.reset) machine.reset(0);
     const u32 index = static_cast<u32>(&machine - sdk_control_machines);
     if (index < 32) started_machines |= 1u << index;
@@ -448,6 +595,10 @@ extern "C" void sdk_param_edit_set(u32 project, u32 track, u32 index, i32 value)
 // must not dereference stock's project while deserialization is in progress.
 extern "C" void sdk_control_forget() {
     bind_screen({});
+    discard_aux_input();
+    forget_physical_input();
+    for (auto& a : assignments) a = {};
+    for (auto& claim : aux_claims) claim = {};
     sdk_synth_queue_page_key(kNoTrack, 0);
     applied_count = wanted_count = 0;
     turned_track = kNoTrack;
@@ -473,6 +624,7 @@ extern "C" void sdk_gui_tick() {
     // The turn hooks (synth_controls.cpp) reach this service through a pointer,
     // set here so it is set only where the service is linked.
     sdk_control_turn = sdk_control_turn_offer;
+    sdk_aux.gesture = receive_aux;
     // The aux service still keeps a held track's mark while a project loads.
     if (sdk_aux.tick) sdk_aux.tick();
     if (word(kProjectLoading)) return;
@@ -525,6 +677,10 @@ extern "C" void sdk_gui_tick() {
         const ControlMachine* m = owner(t);
         const u32 copy = m && !m->unique ? t : 0;
         if (m != hosts[t]) {
+            aux_claims[t] = {};
+            midi_controls[t] = {};
+            assignments[t] = {};
+            if (t == aux_pending_track) discard_aux_input();
             release_host(t);
             if (turn_track == t) turn_count = 0;
             hosts[t] = m;
@@ -568,13 +724,29 @@ extern "C" void sdk_gui_tick() {
         overlay.note_count = 0;
         overlay.own_turns = 0;
         overlay.instrument_screen = {};
+        overlay.instrument_input = {};
+        overlay.own_aux_gestures = false;
+        take_aux(t, m);
+        overlay.stored_context_current = nullptr;
         for (u32 i = 0; i < control::display_words; ++i) overlay.display[i] = 0;
+        guard_count = 0;
+        input.store_if_current = store_if_current;
         input.read_stored = read_stored;
+        u32 pulses[4];
+        if (screen.machine == m && screen.host == t && screen.input.sample_pulses &&
+            !input.muted && visible_on(visible_track)) {
+            for (u32 i = 0; i < 4; ++i) pulses[i] = word(0x08024c8cu + 4*i);
+            input.instrument_pulses = pulses;
+        }
         m->control(copy, &input, &overlay);
+        aux_claims[t] = overlay.own_aux_gestures && m->unique && (m->aux & (1u << t))
+            ? aux_binding(t, m) : AuxBinding{};
+        input.instrument_pulses = nullptr;
         input.read_stored = nullptr;
+        input.store_if_current = nullptr;
         if (!next_screen.machine && m->unique && (m->aux & (1u << t)) && m->page &&
             !input.muted && overlay.instrument_screen.request && overlay.instrument_screen.selected)
-            next_screen = ScreenProvider{m, t, overlay.instrument_screen};
+            next_screen = ScreenProvider{m, t, overlay.instrument_screen, overlay.instrument_input};
         owning[t] = overlay.own_turns != 0;
         if (input.muted) {
             overlay.note_count = 0;

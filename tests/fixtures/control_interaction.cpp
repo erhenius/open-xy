@@ -6,6 +6,8 @@
 #include <cstdlib>
 #include <cstring>
 #define OPXY_CONTROL_INTERACTION 1
+#include "panel_events.hpp"
+extern "C" { decltype(sdk_panel_event) sdk_panel_event = nullptr; }
 #include <synth_controls.cpp>
 // This fixture has no synthesis drum kits, Drumline page or other services.
 const opxy::platform::DrumMachine* sdk_drum_machine(opxy::u32) { return nullptr; }

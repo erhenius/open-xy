@@ -1,4 +1,6 @@
 // Execute the actual aux replacement dispatch against stock boundary doubles.
+#include "panel_events.hpp"
+extern "C" { decltype(sdk_panel_event) sdk_panel_event = nullptr; }
 #include <cstdio>
 #include <cstdlib>
 #include <aux_tracks.cpp>
@@ -8,6 +10,8 @@ const u32 host_project = 0x90000000;
 u32 host_project_word = host_project, host_tab, host_key, host_key_track;
 u32 host_loading;  // the word at 840a0528
 unsigned char host_selected = 11;
+u32 forwarded_keys;
+void original_queue(const u32*) { ++forwarded_keys; }
 unsigned char host_data[0xd7c + 16 * 0x53f44];
 i32 host_live[16][control::track_parameters];
 u32 host_turns, host_turn_track, host_turn_index, host_turn_event;
@@ -55,7 +59,9 @@ bool open_rows(Session&, Row*, u32, const char*, u32, Callbacks, i32, bool) { re
 bool name(String&, const char*) { return false; }
 }}}}
 opxy::platform::Address opxy::platform::host_stock_address(Address address) {
+    if (address == 0x8c0b5d58) return reinterpret_cast<Address>(&original_queue);
     if (address == kSelectedTrack) return reinterpret_cast<Address>(&host_selected);
+    if (address == 0x8d5b7d7c) return reinterpret_cast<Address>(+[](u32){return 0u;});
     if (address == kAuxTab) return reinterpret_cast<Address>(&host_tab);
     if (address == 0x840a0524) return reinterpret_cast<Address>(&host_project_word);
     if (address == 0x840a0528) return reinterpret_cast<Address>(&host_loading);
@@ -76,6 +82,15 @@ opxy::platform::Address opxy::platform::host_stock_address(Address address) {
 }
 
 int main() {
+    u32 event_data[] = {11, 1, 0, 0};
+    require(sdk_panel_key_queue(event_data) == 0x08023c78 && forwarded_keys == 1, "Absent panel swallowed a key");
+    sdk_panel_event = [](PanelEvent kind, u32 track, u32 code) {
+        return kind == PanelEvent::key_down && track == 11 && code == 11;
+    };
+    require(sdk_panel_key_queue(event_data) == 0x08023c78 && forwarded_keys == 1, "Claimed key entered stock");
+    event_data[0] = 9;
+    require(sdk_panel_key_queue(event_data) == 0x08023c78 && forwarded_keys == 2, "Unclaimed key missed stock");
+    sdk_panel_event = nullptr;
     sdk_lfo_aux_publish(3, 1, 0x40000000, 0x40000000);
     require(host_publishes == 1 && host_telemetry == 0, "Unowned track published aux telemetry");
     sdk_lfo_aux_publish(11, 1, 0x40000000, 0x40000000);
@@ -114,6 +129,14 @@ int main() {
     event = 7;
     require(sdk_aux_key(kAuxController, &event) && host_key == 2 && host_tab == 3,
             "M2 was lost on the shared LFO page");
+    sdk_aux.gesture=[](u32 track,AuxGesture kind,u32 pos,const i32*) {
+        return track==11 && (kind==AuxGesture::page || pos==1);
+    };
+    require(sdk_aux_key(kAuxController,&event) && host_tab==0,"M2 did not leave the shared LFO for the owner");
+    const u32 before_claim=host_turns;
+    require(sdk_aux_machine_turn(0,1,0) && host_turns==before_claim,"Claimed turn also edited stock");
+    sdk_aux.gesture=nullptr;
+
     event = 6;
     require(sdk_aux_key(kAuxController, &event) && host_tab == 0 && sdk_aux_page() == 121,
             "M1 did not return to the replacement");

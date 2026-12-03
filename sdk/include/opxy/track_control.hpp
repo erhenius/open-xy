@@ -59,6 +59,44 @@ struct Note { u8 track, pitch, velocity, reserved; u32 length_us; };
 // detent, up to 8 either way when turned fast.
 struct Turn { u8 slot, reserved; i16 direction; };
 
+// Delivered on the GUI thread after control() returns. Only an applied write
+// may be used to record the original value for a later restore.
+typedef void (*StoreResult)(u32 host, u32 track, u32 index, i32 expected, i32 value, bool applied);
+
+struct InstrumentInput {
+    bool sample_pulses;
+    bool (*press)(u32 encoder);
+    bool (*turn)(u32 track);
+    u32 key_mask;  // Bit by stock key number, module and encoder keys 6..13.
+    bool (*key)(u32 track, u32 key, bool pressed);
+    bool (*hide_track_menu)();
+    void (*scrambled)(u32 track);
+};
+
+// M1 input for the selected AUX host. Step sums saturate independently,
+// including the combined sum when both plain and shifted turns arrive.
+struct AuxGestures {
+    u32 clicks, repeated;
+    i32 turns[4], plain[4], modified[4];
+    void click(u32 i) {
+        if (i >= page_controls) return;
+        const u32 bit = 1u << i;
+        repeated |= clicks & bit;
+        clicks |= bit;
+    }
+    void turn(u32 i, i32 delta, bool shifted = false) {
+        if (i >= page_controls) return;
+        const i32 bounded = delta < -32768 ? -32768 : delta > 32767 ? 32767 : delta;
+        add_step(turns[i], bounded);
+        add_step(shifted ? modified[i] : plain[i], bounded);
+    }
+private:
+    static void add_step(i32& value, i32 step) {
+        const i32 sum = value + step;
+        value = sum < -32768 ? -32768 : sum > 32767 ? 32767 : sum;
+    }
+};
+
 struct Input {
     u32 track;  // the aux track this machine holds (zero-based)
     // Each track's live values as stock sets them (sequenced, locked or
@@ -89,6 +127,12 @@ struct Input {
     // SDK 1.33: during control(), read one saved word of the current
     // instrument pattern. On failure, leave value untouched.
     bool (*read_stored)(u32 track, u32 index, i32& value);
+    // SDK 1.36: queue a raw saved word during control(). Each accepted request
+    // calls result once, after rechecking the owner, scene, pattern and word.
+    bool (*store_if_current)(u32 track, u32 index, i32 expected, i32 value, StoreResult result);
+    // Four physical encoder pulse words, valid only during this callback on a granted screen.
+    const u32* instrument_pulses;
+    AuxGestures aux_gestures;
 };
 
 // GUI frame on the selected instrument's engine (module 0), envelope (1) or
@@ -136,7 +180,28 @@ struct Overlay {
     // SDK 1.35: an AUX controller may offer its own registered display for
     // instrument frames. Supply both functions every tick to stay registered.
     InstrumentScreen instrument_screen;
+    // Optional additional GUI-side check for this callback's conditional stores.
+    // Called immediately before each commit. It must be bounded and read-only.
+    bool (*stored_context_current)();
+    InstrumentInput instrument_input;
+    bool own_aux_gestures;
 };
+
+// Read the selected instrument's stored words and filter model on the GUI
+// thread. At most track_parameters words; a failed read leaves output intact.
+bool read_instrument_words(u32 track, const u32* slots, u32 count, i32* values, u32& filter);
+// The calling AUX controller's own controls. An edit follows the stock setter
+// used by a physical knob, including recording when the sequencer is armed.
+// Latest matching CC on the caller's AUX track, consumed once. Pressure
+// ownership changes only at neutral so a held contact finishes with its owner.
+bool take_midi_control(u32& value);
+void discard_midi_control();
+void request_pitch_pad(bool on);
+bool pitch_pressure(i32& value);
+bool pitch_pad_waiting();
+bool host_has_locks(u32 slot);
+bool host_lfo_targets(u32 slot);
+bool edit_host_parameter(u32 slot, i32 value);
 
 // GUI side, for a display: how many tracks hold the same machine as `track`,
 // `track` included. A unique machine runs only while exactly one does.

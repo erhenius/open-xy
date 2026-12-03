@@ -4,6 +4,7 @@
 #include "../extension_controls.hpp"
 #include "note_container.hpp"
 #include "stock.hpp"
+#include "panel_events.hpp"
 
 extern "C" {
 #ifndef OPXY_PLAIN_EXTENSIONS
@@ -189,6 +190,8 @@ void sdk_extensions_live_note_off(u32 controller, u32 track, u32 note, u32 a3, u
 namespace {
 ControlRouter control_router;
 void forward_control(const u32* event) {
+    if (sdk_panel_event && sdk_panel_event(event[1] ? PanelEvent::key_down : PanelEvent::key_up,
+                                           byte(kSelectedTrack), event[0])) return;
     extensions_sync();
     extensions::Control control = {event[0], event[1] != 0, false, unmodified(event[0]), 0};
     const bool was_held = extension_record_held();
@@ -215,6 +218,8 @@ bool normal_controls() {
 }
 }
 void sdk_extensions_key(const u32* event) {
+    if (sdk_panel_event && sdk_panel_event(event[1] ? PanelEvent::captured_down : PanelEvent::captured_up,
+                                           byte(kSelectedTrack), event[0])) return;
     const ControlRouter::Host host = {extensions_modifier, extensions_chord, forward_control, claimed_control};
     control_router.route(event, byte(kInputEnabled) != 0, unmodified(event[0]), normal_controls(), host);
 }

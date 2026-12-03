@@ -9,6 +9,8 @@
 // page table (sdk_drumline_page_extension) and processor, is this fixture's:
 // MD KIT's shape (FILTER, SRR, FX I, FX II) as tooling/extensions.py lays it
 // out (test_drumline.py PAGE), with a processor that records its calls.
+#include "panel_events.hpp"
+extern "C" { decltype(sdk_panel_event) sdk_panel_event = nullptr; }
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -133,7 +135,8 @@ u32 get_selected(u32) { std::fputs("read 8d4d6c98\n", stderr); std::abort(); }
 u32 get_track() { return selected; }
 u32 get_shift() { return shifted; }
 const u32* top() { return &controller; }
-void click(u32) {}
+u32 stock_clicks;
+void click(u32) { ++stock_clicks; }
 void* region(u32 track, u32 note, u32* scratch, u32 nearest) {
     CHECK(track < 8 && note >= 53 && note < 77 && !nearest);
     *scratch = note - 53;
@@ -143,6 +146,10 @@ u32 canonical(u32, u32 note) { return note; }
 void changed() { ++dirty; }
 void republish(u32 note) { ++republished; republished_key = note; }
 u32 stock_edit(u32, u32 control, const u32*, u32) { ++stock_edits; edited_control = control; return 1234; }
+u32 neutral_turn(u32, u32, u32 index, const i32* event) {
+    CHECK(event && !event[0] && !event[1] && !event[2]);
+    return 0x700 + index;
+}
 u32 turn(u32 project, u32 track, u32 index, u32) {
     CHECK(project == kProject);
     ++turns; turned_track = track; turned_index = index;
@@ -250,7 +257,7 @@ Address opxy::platform::host_stock_address(Address address) {
     case 0x8d585ee8: return reinterpret_cast<Address>(&changed);
     case 0x8d4d5f18: return reinterpret_cast<Address>(&republish);
     case 0x8d4d5f60: return reinterpret_cast<Address>(&stock_edit);
-    case 0x8d5ad5bc: return reinterpret_cast<Address>(&turn);
+    case 0x8d5ad5bc: return sdk_panel_event ? reinterpret_cast<Address>(&neutral_turn) : reinterpret_cast<Address>(&turn);
     case 0x8d506c4c: return reinterpret_cast<Address>(&title);
     case 0x8d6011f0: return reinterpret_cast<Address>(&set_node_text);
     case 0x8d5b7e34: return reinterpret_cast<Address>(&step_held);
@@ -576,6 +583,14 @@ bool values(const char* a, const char* b, const char* c, const char* d) {
 void pages() {
     selected = kLine;
     stock_pad(kLine);
+    sdk_panel_event = [](PanelEvent kind, u32 track, u32 code) {
+        return track == kLine && ((kind == PanelEvent::press && code == 2) ||
+                                  (kind == PanelEvent::turn && code == 1));
+    };
+    const u32 clicks_before = stock_clicks;
+    sdk_synth_press(2);
+    CHECK(stock_clicks == clicks_before && sdk_synth_turn(kProject,kLine,1,1) == 0x701);
+    sdk_panel_event = nullptr;
     const u32 before = fields(kLine, 53), edits0 = stock_edits;
     for (u32 control = 0; control < 8; ++control) {
         const u32 edits = stock_edits;

@@ -336,6 +336,39 @@ class TrackControl(unittest.TestCase):
                 result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30, **hidden)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_aux_input_and_file_declarations(self):
+        machine = copy.deepcopy(fixture('probesynth'))
+        control = {'stateBytes': 8, 'stateAlignment': 4, 'unique': True, 'aux': [12]}
+        machine.definition['resources']['trackControl'] = control
+        profile = config()
+        services = {'midiControl': 'aux_midi_control', 'pitchPad': 'aux_pitch_contact'}
+        for cc, pad in ((None, False), (12, False), (None, True), (47, True)):
+            control.pop('midiControl', None)
+            if cc is not None:
+                control['midiControl'] = cc
+            control.update(pitchPad=pad, filePrefix='probe')
+            validate_definition(machine.definition, 'synth')
+            active = native.selected_services(profile, [machine])
+            for feature, service in services.items():
+                self.assertEqual(service in active, bool(control.get(feature)))
+        for key, value in (('midiControl', 11), ('midiControl', 48), ('midiControl', True),
+                           ('pitchPad', 1), ('filePrefix', 'a/b'), ('filePrefix', '')):
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                validate_definition(with_control(machine.definition, dict(control, **{key: value})), 'synth')
+
+    @unittest.skipUnless(os.environ.get('OPXY_TEST_STOCK_OS'), 'Private stock input not supplied')
+    def test_aux_input_dispatch_preimages(self):
+        from tooling.firmware import decode_branch
+        profile = config()
+        stock = Path(os.environ['OPXY_TEST_STOCK_OS']).read_bytes()
+        for symbol, target in (('sdk_aux_midi_control', 0x8d58e5ce), ('sdk_aux_pitch_contact', 0x8d5974e0)):
+            patch = next(p for p in profile['patches'] if p.get('symbol') == symbol)
+            address = int(patch['address'], 16)
+            offset = mapped_offset(ldr(stock), address, 4)
+            self.assertEqual(offset, int(patch['file_offset'], 16))
+            self.assertEqual(stock[offset:offset+4].hex(), patch['before'])
+            self.assertEqual(decode_branch(address, stock[offset:offset+4]), (target, True))
+
     def test_a_synth_can_hide_the_envelope_and_filter_pages(self):
         synth = copy.deepcopy(fixture('probesynth').definition)
         for pages in (['envelope'], ['filter', 'envelope']):

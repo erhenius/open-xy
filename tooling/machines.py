@@ -112,7 +112,12 @@ MACHINE_TITLE_SDK = (1, 32)
 # 1.34 lets a machine of any kind run its own float operations and maths functions in the chip's
 # boot ROM (resources.romFloat, tooling/rom_float.py; ROM_FLOAT_SDK in definitions.py).
 # 1.35 lets an active AUX controller offer its registered screen on instrument frames.
-SDK_VERSION = (1, 35)
+# 1.36 adds conditional stored writes with a per-word completion callback.
+# 1.37 exposes read-only GUI panel queries for track controllers and their screens.
+# 1.38 adds optional encoder and shifted-key input for registered GUI screens.
+# 1.39 exposes instrument engine slot metadata and the selected control bank.
+# 1.40 adds AUX gestures, registered GUI events and optional controller inputs.
+SDK_VERSION = (1, 40)
 # The stock samplers a sample engine forks (machine.json `base`), by their stock pages:
 # the keyboard sampler's and the drum sampler's, the profile's sample_pages.
 SAMPLE_BASES = {'sampler': 2, 'drumSampler': 7}
@@ -771,6 +776,12 @@ def machine_at(root, identity=None):
                 'Pad settings and drum controls need the drum sampler base ("base": "drumSampler")')
     if 'trackControl' in definition['resources']:
         require_sdk(version, (1, 9), 'Track control (trackControl)')
+        if any(k in definition['resources']['trackControl'] for k in ('midiControl','pitchPad','filePrefix')):
+            require_sdk(version, (1, 40), 'Physical controller input')
+        require(identity.startswith(definition['resources']['trackControl'].get('filePrefix','')),
+                'Controller filePrefix must be a prefix of its machine ID')
+        if definition['resources']['trackControl'].get('panelKeys'):
+            require_sdk(version, (1, 38), 'Shifted panel keys (panelKeys)')
         require((root / 'control.cpp').is_file(), 'A synth with track control supplies control.cpp')
     defaults = value.get('presetDefaults', {})
     require(isinstance(defaults, dict) and set(defaults) <= {'amp', 'volume'}, 'Invalid preset defaults')

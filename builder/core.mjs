@@ -11,7 +11,7 @@ export const selectArtwork = Graphics.selectArtwork;
 // The init preset's authored settings, shared with tooling.adapters.default_preset
 // (write_builder inlines this same file's content for the offline export).
 import DEFAULT_PRESET_TEMPLATE from '../tooling/default_preset.json' with { type: 'json' };
-export const PROFILE_SHA256 = '41d38f8f92e567276e09c1bed3ee70998b24b830afe3201c302c6f5443fc09f6';
+export const PROFILE_SHA256 = '244926043fba09f1be99921a1d4d93aa287e0f8383c6f20490f383f0b210abd5';
 export function requireThat(ok, message) { if (!ok) throw new Error(message); }
 const check = requireThat;
 const utf8 = new TextEncoder();
@@ -2232,7 +2232,7 @@ const PACK_HEADERS = ['control_interaction', 'sample_kernel'];
 const AUX_ROLES = ['cv'];
 // The features each kind may declare (tooling.native.service_users less its kind): never a
 // capability, an extension's or another kind's.
-const PACK_FEATURES = {synth:['trackControl', 'auxTrack', 'hidePages', 'synthShift', 'trackStage', 'audioTransport',
+const PACK_FEATURES = {synth:['trackControl', 'auxTrack', 'panelKeys', 'midiControl', 'pitchPad', 'hidePages', 'synthShift', 'trackStage', 'audioTransport',
   'deviceIdentity'], drum:['hidePages', 'padMix', 'playedPad', 'kitControls', 'ampEnvelope', 'deviceIdentity'],
   sample:['deviceIdentity'], effect:['audioTransport', 'deviceIdentity'], player:['trackInstrument', 'deviceIdentity']};
 // A drum kit's preview (tooling.browser_kit.kit_preview): its models (2..64, tooling.definitions)
@@ -2298,6 +2298,7 @@ function checkPackMachine(m, fixed = {}) {
   // envelope only with the kit controls it is one of.
   check(m.features === undefined || Array.isArray(m.features) && m.features.length > 0 &&
     new Set(m.features).size === m.features.length && m.features.every(f => PACK_FEATURES[m.kind].includes(f)) &&
+    (!['panelKeys','midiControl','pitchPad'].some(f => m.features.includes(f)) || m.features.includes('auxTrack')) &&
     (!m.features.includes('auxTrack') || m.features.includes('trackControl')) &&
     (!m.features.includes('ampEnvelope') || m.features.includes('kitControls')),
     'Invalid machine features');

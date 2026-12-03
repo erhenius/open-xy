@@ -7,6 +7,9 @@
 #include <track_control.cpp>
 #include "screen_order.hpp"
 
+const opxy::platform::SynthControls* sdk_synth_controls;
+opxy::u32 sdk_synth_control_count;
+
 extern "C" {
 opxy::u32 sdk_screen_next(opxy::platform::ScreenCursor*, opxy::u32) __asm__("sdk_screen_next");
 extern opxy::u32 (*sdk_screen_substitute)(opxy::u32) __asm__("sdk_screen_substitute");
@@ -25,6 +28,7 @@ i32 table[control::all_tracks * control::track_parameters];
 const u32 kBlocks = 0x90000000, kBlockBytes = 0x10000;
 u32 bases[control::tracks][control::track_parameters];
 u32 second_bases[control::tracks][control::track_parameters], pattern[16];
+u32 filters[16];
 u32 engines[16], ticks, writes, resets, runs, sets;
 // The machine holding each aux track (aux_tracks.cpp), and its ticks.
 u32 aux_engines[16], aux_ticks;
@@ -149,6 +153,7 @@ void notes(std::initializer_list<control::Note> list) {
 }
 // 8d4d6f14: the GUI's selected track.
 u32 selected = 0;
+u32 panel_track;
 u32 stock_selected() { return selected; }
 int ready() { return 1; }
 const u32 hud_page = 219;
@@ -171,6 +176,78 @@ void screen_decision(u32 track, bool shown) {
 u32 player_refresh(u32) { ++player_refreshes; return player_page; }
 u32 page_checks;
 void reset(u32) { ++resets; }
+enum class Interruption { None, Knob, Pattern, HostPattern, Scene, Mute, Owner, Duplicate,
+                          Engine, Filter, Load, Project, Lock, Ordered, Session, Full };
+Interruption interruption;
+bool check_guard;
+u32 receipts;
+i32 receipt_dry;
+bool receipt_applied;
+decltype(control::Input::store_if_current) saved_store;
+void receipt(u32 host, u32 track, u32 index, i32 expected, i32 value, bool applied) {
+    require(host == 11 && track == 0 && index == 7 && expected == 123 && value == 555,
+            "Receipt did not identify the original request");
+    ++receipts;
+    receipt_applied = applied;
+    if (applied) receipt_dry = expected;
+}
+void queue_guard(const control::Input& in, control::Overlay& out) {
+    require(!out.stored_context_current, "A session predicate leaked from an earlier tick");
+    if (interruption == Interruption::Session) out.stored_context_current = [] { return false; };
+    saved_store = in.store_if_current;
+    require(saved_store && !saved_store(0, 7, 122, 555, receipt) &&
+            !saved_store(0, control::track_parameters, 123, 555, receipt) &&
+            !saved_store(8, 7, 123, 555, receipt) && !saved_store(0, 7, 123, -1, receipt) &&
+            !saved_store(0, 7, 123, 555, nullptr), "Invalid guard accepted");
+    if (interruption == Interruption::Full) {
+        while (out.stored_count < control::store_capacity)
+            require(control::store(out, 0, 6, 101), "Could not fill shared queue");
+        require(!saved_store(0, 7, 123, 555, receipt), "Guard exceeded store budget");
+        return;
+    }
+    if (interruption == Interruption::Ordered) control::store(out, 0, 7, 456);
+    require(saved_store(0, 7, 123, 555, receipt), "Current word refused");
+    // Intervene after queueing, before the real adapter applies the write.
+    switch (interruption) {
+    case Interruption::Knob: bases[0][7] = 777; break;
+    case Interruption::Pattern: pattern[0] = 1; break;
+    case Interruption::HostPattern: pattern[11] = 1; break;
+    case Interruption::Scene: project_bytes[6] = 1; break;
+    case Interruption::Mute: mute_flags(0, 11) = 2; break;
+    case Interruption::Owner: aux_engines[11] = 40; break;
+    case Interruption::Duplicate: aux_engines[12] = 42; break;
+    case Interruption::Engine: ++engines[0]; break;
+    case Interruption::Filter: ++filters[0]; break;
+    case Interruption::Load: project_loading = 1; break;
+    case Interruption::Project: project_word = 0; break;
+    case Interruption::Lock: sdk_param_step_set(kProject, 0, 7, 789); break;
+    default: break;
+    }
+}
+// A controller keeps an undo value only after an accepted write is applied.
+enum class RestoreStep { Off, Apply, LockedRestore, LateKnob, Retry, Overlay };
+RestoreStep restore_step;
+u32 expected_word, requested_word, undo_word, restore_receipts;
+bool has_undo;
+const u32 original_row = 0x40000001, moved_row = 0x40000003;
+void finish_row(u32 host, u32 track, u32 index, i32 expected, i32 value, bool applied) {
+    require(host == 11 && track == 0 && index == 36 &&
+            static_cast<u32>(expected) == expected_word && static_cast<u32>(value) == requested_word,
+            "Receipt lost the packed word");
+    ++restore_receipts;
+    if (!applied) return;
+    if (!has_undo) undo_word = expected;
+    has_undo = static_cast<u32>(value) != undo_word;
+}
+void queue_row(const control::Input& in) {
+    const bool restoring = restore_step != RestoreStep::Apply && restore_step != RestoreStep::Overlay;
+    expected_word = restoring ? moved_row : original_row;
+    requested_word = restoring ? undo_word : moved_row;
+    const bool queued = in.store_if_current(0, 36, expected_word, requested_word, finish_row);
+    require(queued == (restore_step != RestoreStep::Retry), "Unexpected restore acceptance");
+    if (restore_step == RestoreStep::LateKnob)
+        value(0, 36) = bases[0][36] ^= 1u << 7;  // A different field in the same word.
+}
 void run(u32 copy, const control::Input* input, control::Overlay* overlay) {
     require(copy == 0, "A unique machine's copy is not 0");
     ++runs;
@@ -206,6 +283,8 @@ void run(u32 copy, const control::Input* input, control::Overlay* overlay) {
     for (u32 i = 0; i < note_script_count; ++i) overlay->notes[overlay->note_count++] = note_script[i];
     overlay->own_turns = own_turns;
     require(!overlay->instrument_screen.request && !overlay->instrument_screen.selected, "Screen request leaked across callbacks");
+    if (restore_step != RestoreStep::Off && input->track == 11) queue_row(*input);
+    if (check_guard && input->track == 11) queue_guard(*input, *overlay);
     if (register_screen) overlay->instrument_screen = {request_screen, screen_decision};
     seen_shift = input->shift;
     seen_turn_count = input->turn_count;
@@ -271,6 +350,7 @@ opxy::u32 sdk_control_machine_count = 3;
 opxy::platform::Address opxy::platform::host_stock_address(opxy::platform::Address address) {
     if (address == 0x8c0944b0) return reinterpret_cast<Address>(&stock_controller);
     if (address == 0x8d5b7d7c) return reinterpret_cast<Address>(&stock_key);
+    if (address == kSelectedTrack) return reinterpret_cast<Address>(&panel_track);
     if (address == kInstrumentPage) return reinterpret_cast<Address>(&module);
     if (address >= kLive && address < kLive + sizeof(table))
         return reinterpret_cast<Address>(table) + (address - kLive);
@@ -302,6 +382,7 @@ opxy::platform::Address opxy::platform::host_stock_address(opxy::platform::Addre
     if (address >= kBlocks && address < kBlocks + 32 * kBlockBytes) {
         const u32 block = (address - kBlocks) / kBlockBytes, track = block % 16;
         const u32 offset = (address - kBlocks) % kBlockBytes;
+        if (offset == 0x28) return reinterpret_cast<Address>(&filters[track]);
         if (offset == 0x18) return reinterpret_cast<Address>(&engines[track]);
         const u32 at = offset - 0x3864;
         if (track < control::tracks && at < sizeof(bases[0]))
@@ -318,7 +399,7 @@ u32 sdk_sample_screen(u32) { return 0; }
 
 // Use stock's traversal order and post-incremented slot pointer. A substitute
 // must appear exactly at the source layer and disappear from its usual slot.
-static void check_frame(u32 source, u32 replacement, u32 position) {
+static void check_frame(u32 source, u32 replacement, u32 position, bool menu_hidden = false) {
     opxy::platform::ScreenCursor cursor{};
     bool visited[256] = {};
     u32 count = 0;
@@ -328,12 +409,121 @@ static void check_frame(u32 source, u32 replacement, u32 position) {
         require(slot < 256 && !visited[slot], "Screen slot visited twice");
         visited[slot] = true;
         if (cursor.page == source)
-            require(slot == (replacement ? replacement : source) && count == position, "Wrong instrument layer");
+            require(slot == (replacement ? replacement : source) && count == position - (menu_hidden && position>74 ? 1u : 0u), "Wrong instrument layer");
         ++count;
         cursor.slot += 4;
     } while (sdk_screen_next(&cursor, source));
-    require(count == (replacement ? 255u : 256u) && visited[source] == !replacement, "Missing screen slot");
+    const bool replaced_menu = source == 74 && replacement;
+    const u32 skipped_menu = menu_hidden && !replaced_menu ? 1u : 0u;
+    require(visited[74] == !(menu_hidden || replaced_menu) &&
+            count == (replacement ? 255u : 256u) - skipped_menu &&
+            visited[source] == !replacement, "Missing screen slot");
     require(player_refreshes == before + 1, "Player did not refresh once per frame");
+}
+
+static void check_guarded_stores() {
+    check_guard = true;
+    playing[1] = 1;
+    plan_stored({});
+    for (Interruption test : {Interruption::None, Interruption::Knob, Interruption::Pattern,
+             Interruption::HostPattern, Interruption::Scene, Interruption::Mute, Interruption::Owner,
+             Interruption::Duplicate, Interruption::Engine, Interruption::Filter, Interruption::Load,
+             Interruption::Project, Interruption::Lock, Interruption::Ordered, Interruption::Session, Interruption::Full}) {
+        interruption = test;
+        aux_engines[11] = 42;
+        bases[0][7] = second_bases[0][7] = 123;
+        value(0, 7) = 123;
+        receipt_dry = -1;
+        receipts = 0;
+        tick(test == Interruption::Lock || test == Interruption::None ? 1 : 0,
+             "Wrong number of live writes during conditional store");
+        const bool applied = test == Interruption::None || test == Interruption::Lock;
+        require(receipts == (test == Interruption::Full ? 0u : 1u), "Wrong receipt count");
+        if (receipts) require(receipt_applied == applied, "Incorrect store result");
+        require(receipt_dry == (applied ? 123 : -1), "Skipped write claimed a dry value");
+        const u32 saved = applied ? 555 : test == Interruption::Knob ? 777 :
+                          test == Interruption::Ordered ? 456 : 123;
+        require(bases[0][7] == saved && second_bases[0][7] == 123, "Wrote to the wrong saved value");
+        require(value(0, 7) == (test == Interruption::Lock ? 789 : applied ? 555 :
+                test == Interruption::Ordered ? 456 : 123), "Wrong live value after guard");
+        require(!saved_store(0, 7, 123, 555, receipt), "Guard usable outside control()");
+        pattern[0] = pattern[11] = project_bytes[6] = mute_flags(0, 11) = project_loading = 0;
+        aux_engines[12] = engines[0] = filters[0] = 0;
+        project_word = kProjectAt;
+        sdk_control_forget();
+    }
+    aux_engines[11] = playing[1] = 0;
+    check_guard = false;
+}
+
+static void check_guarded_restore() {
+    aux_engines[11] = 42;
+    value(0, 36) = bases[0][36] = original_row;
+    const u32 before_sets = sets;
+    restore_step = RestoreStep::Apply;
+    tick(1, "Packed word did not reach the voice");
+    require(has_undo && undo_word == original_row && bases[0][36] == moved_row, "Lost original row");
+    // A sequenced row publishes its fields directly, without a raw-word lock bit.
+    value(0, 36) = moved_row + 128;
+    restore_step = RestoreStep::LockedRestore;
+    tick(0, "Restoring storage interrupted a playing Shift field");
+    require(!has_undo && bases[0][36] == original_row && value(0, 36) == i32(moved_row + 128),
+            "Packed restore lost the lock or the dry value");
+    value(0, 36) = original_row;
+    restore_step = RestoreStep::Apply;
+    tick(1, "Second move did not reach the voice");
+    restore_step = RestoreStep::LateKnob;
+    tick(0, "Stale restore overwrote a neighboring Shift field");
+    restore_step = RestoreStep::Retry;
+    tick(0, "Queued a retry against a changed word");
+    require(has_undo && undo_word == original_row && bases[0][36] == (moved_row ^ 128) &&
+            restore_receipts == 4 && sets == before_sets, "Rejected restore changed storage or undo history");
+
+    restore_step = RestoreStep::Off;
+    value(0, 36) = bases[0][36] = original_row;
+    plan({{0, 36, 0, 100}});
+    tick(1, "Overlay did not start");
+    restore_step = RestoreStep::Overlay;
+    tick(0, "Conditional store displaced another live value");
+    require(value(0, 36) == 100 && bases[0][36] == moved_row, "Overlay or saved word lost");
+    restore_step = RestoreStep::Off;
+    plan({});
+    tick(1, "Overlay release missed the new saved value");
+    require(value(0, 36) == i32(moved_row), "Overlay released to the old saved value");
+    aux_engines[11] = 0;
+    sdk_control_forget();
+}
+
+static void check_panel_levels() {
+    namespace panel = opxy::control::panel;
+    selected = 11;
+    panel_track = 11;
+    module = 2;
+    require(panel::selected_track() == 11 && panel::instrument_module() == 2 && !panel::instrument_track_active(),
+            "AUX selection treated as an instrument");
+    panel_track = 7;
+    require(panel::instrument_track_active(), "Stock instrument selection byte was ignored");
+    project_loading = 1;
+    require(!panel::instrument_track_active(), "Panel ready during a project load");
+    project_loading = 0;
+    module = 3;
+    require(panel::instrument_track_active() && panel::instrument_module() == 3, "LFO tab lost its track selection");
+    for (u32 key = 0; key < 32; ++key) {
+        held_keys = 1u << key;
+        require(panel::held(panel::Key::tempo) == (key == 1) &&
+                panel::held(panel::Key::instrument) == (key == 2), "Wrong function key");
+        for (u32 i = 0; i <= 8; ++i) {
+            require(panel::encoder_held(i) == (i < 4 && key == 10 + i), "Wrong encoder");
+            require(panel::track_held(i) == (i < 8 && key == 14 + i), "Wrong track key");
+        }
+        if (key != 1 && key != 2 && (key < 10 || key > 21))
+            require(!panel::held(static_cast<panel::Key>(key)), "Undeclared key accepted");
+        require(held_keys == (1u << key), "A panel read consumed an event");
+    }
+    shift = 1;
+    require(panel::shift_held(), "Shift level missing");
+    shift = held_keys = selected = panel_track = module = 0;
+    require(!panel::shift_held(), "Shift release missing");
 }
 
 static void check_instrument_screen() {
@@ -1015,6 +1205,9 @@ int main() {
     engines[2] = 0;
     own_turns = shift = 0;
     playing[1] = 0;
+    check_guarded_stores();
+    check_guarded_restore();
+    check_panel_levels();
     check_instrument_screen();
     return 0;
 }

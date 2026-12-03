@@ -4,6 +4,8 @@
 // parameter; a turn edits the selected one, an enum one choice per detent; the
 // track menu's scramble also randomizes the alternates. Everything else reaches stock as before.
 #include "synth_controls.hpp"
+#include "panel_events.hpp"
+#include <opxy/engine_controls.hpp>
 #include <opxy/effect.hpp>
 #include "shift_row.hpp"
 #include "synth_shift.hpp"
@@ -277,6 +279,64 @@ const char* shift_title(u32 engine, u32 position) {
 }
 }
 
+namespace {
+// Set only while stock dispatches a click to a registered panel callback.
+u32 panel_press_track = kAllTracks;
+u32 engine_mask(const SynthControls* m) {
+    return m ? 0xffu & ~m->absent : 0x0fu;
+}
+bool on_engine_page(u32 track) {
+    if (track >= kTracks || word(kProjectLoading) || track != byte(kSelectedTrack) || word(kInstrumentPage))
+        return false;
+    const u32* top = stock<const u32*()>(0x8c0944b0)();
+    if (!top) return false;
+    if (*top == kInstrumentController) return true;
+    return sdk_panel_event && sdk_panel_event(PanelEvent::instrument_view, track, 0);
+}
+}
+
+namespace opxy { namespace control {
+u32 engine_slots(u32 track, u8 (&steps)[parameter_slots]) {
+    const SynthControls* m = synth(track);
+    for (u32 slot = 0; slot < parameter_slots; ++slot) steps[slot] = m ? m->steps[slot] : 0;
+    return track < kTracks ? engine_mask(m) : 0;
+}
+
+bool engine_page(u32 track, EnginePage& page) {
+    const bool active = on_engine_page(track);
+    Track* state = nullptr;
+    const SynthControls* m = active ? machine(track, state) : nullptr;
+    const u32 present = active ? engine_mask(m) : 0;
+    const bool second = m && second_row(m->engine(), track);
+    page.has_alternates = false;
+    for (u32 i = 0; i < page_controls; ++i) {
+        const u32 shown = m ? state->slots[i] : i;
+        const u32 next = m ? m->next[i] : i;
+        page.shown[i] = shown < parameter_slots && (present & (1u << shown)) ? shown : no_engine_slot;
+        page.primary[i] = present & (1u << i) ? i : no_engine_slot;
+        page.alternate[i] = page.primary[i];
+        if (second && next >= page_controls && next < parameter_slots && (present & (1u << next))) {
+            page.alternate[i] = next;
+            page.has_alternates = true;
+        }
+    }
+    return active;
+}
+
+bool switch_engine_page(u32 track) {
+    if (track >= kTracks || track != panel_press_track || shift_held()) return false;
+    EnginePage page;
+    if (!engine_page(track, page) || !page.has_alternates) return false;
+    Track& t = ::tracks[track];
+    const bool return_to_primary = shift_page(t) != 0;
+    for (u32 i = 0; i < page_controls; ++i) {
+        const u32 slot = page.alternate[i];
+        t.slots[i] = static_cast<u8>(return_to_primary || slot == no_engine_slot ? i : slot);
+    }
+    return true;
+}
+}}
+
 void sdk_synth_shown(u32 track, u8* slots) {
     Track* t;
     const SynthControls* m = machine(track, t);
@@ -307,6 +367,13 @@ const char* sdk_synth_title(u32 engine, u32 index) {
 // also selects the position's next parameter, or every position's on a paged synth.
 // On the player page it goes to the players service.
 void sdk_synth_press(u32 encoder) {
+    if (encoder < 4 && sdk_panel_event) {
+        const u32 previous = panel_press_track;
+        panel_press_track = selected_track();
+        const bool consumed = sdk_panel_event(PanelEvent::press, panel_press_track, encoder);
+        panel_press_track = previous;
+        if (consumed) return;
+    }
     stock<void(u32)>(0x8d51f1fc)(encoder);
     Track* t;
     const SynthControls* m;
@@ -425,6 +492,10 @@ u32 sdk_param_steps(u32 track, u32 index, u32* scale) {
 // and publication. Indices 0..3 come only from the engine page's unshifted
 // encoders, so an owned synth's position edits the parameter it shows.
 u32 sdk_synth_turn(u32 project, u32 track, u32 index, u32 event) {
+    if (event && sdk_panel_event && sdk_panel_event(PanelEvent::turn, track, index)) {
+        const opxy::i32 still[3] = {};
+        return stock<u32(u32,u32,u32,const opxy::i32*)>(0x8d5ad5bc)(project, track, index, still);
+    }
     Track* t;
     // The instrument controller maps Shift's engine-page row to slots 4..7.
     // Reinterpret it as fine editing of the same visible position, including
@@ -650,6 +721,7 @@ u32 sdk_synth_scramble(u32 project, u32 track, u32 index, opxy::i32 value) {
     for (u32 s = opxy::page_controls; s < opxy::parameter_slots; ++s)
         if (m->next[s] != s && !(m->absent & (1u << s)))
             set_parameter(project, track, s, stock<opxy::i32(u32, u32)>(0x8c0b5230)(s, 0));
+    if (track < kTracks && sdk_panel_event) sdk_panel_event(PanelEvent::scrambled, track, 0);
     return result;
 }
 

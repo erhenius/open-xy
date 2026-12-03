@@ -2,11 +2,14 @@
 // labels and scramble: stock's step-count query, the engine it reads, stock's
 // parameter set and its scramble generator. The machines are table rows; no
 // machine behavior is tested.
+#include "panel_events.hpp"
+extern "C" { decltype(sdk_panel_event) sdk_panel_event = nullptr; }
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <synth_controls.cpp>
 // This fixture has no synthesis drum kits.
+extern "C" void sdk_project_locks_frame() {}
 const opxy::platform::DrumMachine* sdk_drum_machine(opxy::u32) { return nullptr; }
 bool sdk_drum_values(opxy::u32, opxy::u8*, opxy::u8*) { return false; }
 
@@ -19,6 +22,24 @@ void require(bool condition, const char* message) {
 }
 
 u32 engines[16], stock_asks;
+u32 selected, loading, tab, controller, shift;
+u32 selection() { return selected; }
+u32 shift_level() { return shift; }
+const u32* top() { return controller ? &controller : nullptr; }
+bool switched, granted_instrument_view;
+bool switch_on_press(PanelEvent kind, u32 track, u32 encoder) {
+    if (kind == PanelEvent::instrument_view) return granted_instrument_view && track == selected;
+    require(kind == PanelEvent::press && encoder == 0, "Unexpected panel callback");
+    require(!opxy::control::switch_engine_page((track + 1) % 8), "Another track switched");
+    switched = opxy::control::switch_engine_page(track);
+    return true;
+}
+void click(u32 track) {
+    selected = track;
+    sdk_panel_event = switch_on_press;
+    sdk_synth_press(0);
+    sdk_panel_event = nullptr;
+}
 
 u32 stock_engine(u32 track) { return track < 16 ? engines[track] : 0; }
 u32 stock_steps(u32 track, u32 index, u32* scale) {
@@ -67,6 +88,12 @@ opxy::u32 sdk_synth_control_count = 5;
 }
 
 opxy::platform::Address opxy::platform::host_stock_address(opxy::platform::Address address) {
+    if (address == kSelectedTrack) return reinterpret_cast<Address>(&selected);
+    if (address == kInstrumentPage) return reinterpret_cast<Address>(&tab);
+    if (address == kProjectLoading) return reinterpret_cast<Address>(&loading);
+    if (address == 0x8d51f184) return reinterpret_cast<Address>(&shift_level);
+    if (address == 0x8d4d6f14) return reinterpret_cast<Address>(&selection);
+    if (address == 0x8c0944b0) return reinterpret_cast<Address>(&top);
     if (address == 0x8d58781c) return reinterpret_cast<Address>(&stock_engine);
     if (address == 0x8c0b2468) return reinterpret_cast<Address>(&stock_steps);
     if (address == 0x8d5acf28) return reinterpret_cast<Address>(&stock_set);
@@ -131,6 +158,56 @@ int main() {
         require(sdk_synth_scramble(0x86bd027c, track, 13, 5) == 0x100 && write_count == 1 && writes[0].track == track &&
                     writes[0].index == 13 && writes[0].value == 5, "Scramble without alternates not stock");
     }
+    using namespace opxy::control;
+    controller = kInstrumentController;
+    u8 steps[opxy::parameter_slots];
+    require(engine_slots(2, steps) == 255 && steps[0] == 3 && steps[2] == 17, "Enum metadata lost");
+    require(engine_slots(4, steps) == 0xbf && !steps[0] && !steps[2], "Placeholder or stale step count");
+    require(engine_slots(5, steps) == 15 && engine_slots(14, steps) == 0, "Unready or AUX published slots");
+    require(engine_slots(1, steps) == 15, "Stock slot mask");
+    EnginePage page;
+    selected = 1;
+    require(engine_page(1, page) && !page.has_alternates && page.shown[3] == 3, "Stock page");
+    click(1);
+    require(!switched, "Stock bank switched");
+    click(4);
+    require(switched && engine_page(4, page) && page.has_alternates && page.shown[0] == 4 &&
+            page.shown[2] == 2 && page.alternate[2] == 2 && page.primary[0] == 0, "Paged placeholder");
+    require(!switch_engine_page(4), "Bank switched after callback");
+    shift = 1;
+    click(4);
+    require(!switched && engine_page(4, page) && page.shown[0] == 4, "Shift changed bank");
+    shift = 0;
+    click(4);
+    require(switched && engine_page(4, page) && page.shown[0] == 0, "Did not return to first page");
+    click(3);
+    require(switched && engine_page(3, page) && page.shown[0] == 4 && page.shown[1] == 1, "Sparse alternate");
+    engines[3] = 43;
+    require(engine_page(3, page) && !page.has_alternates && page.shown[0] == 0, "Engine swap retained bank");
+    require(!engine_page(4, page) && page.primary[0] == no_engine_slot && page.shown[0] == no_engine_slot,
+            "Unselected page leaked");
+    engines[3] = 41;
+    loading = 1;
+    click(3);
+    require(!switched && !engine_page(3, page), "Changed during load");
+    loading = 0;
+    tab = 1;
+    click(3);
+    require(!switched && !engine_page(3, page), "Changed on envelope page");
+    tab = 0;
+    controller = kAuxController;
+    click(3);
+    require(!switched && !engine_page(3, page), "Changed on AUX screen");
+    controller = 0x1234;  // A modal above a compositor-granted instrument screen.
+    granted_instrument_view = true;
+    click(3);
+    require(switched, "Registered instrument view lost its K1 bank switch");
+    granted_instrument_view = false;
+    click(3);
+    require(!switched && !engine_page(3, page), "Revoked instrument view switched banks");
+    controller = 0;
+    click(3);
+    require(!switched && !engine_page(3, page), "Changed on another screen");
     std::puts("synth steps ok");
     return 0;
 }

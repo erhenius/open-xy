@@ -1,5 +1,7 @@
 #include <cstdio>
 #include "stock.hpp"
+#include "panel_events.hpp"
+extern "C" { decltype(sdk_panel_event) sdk_panel_event = nullptr; }
 #include "drum_machines.hpp"
 #include "drum_storage.hpp"
 #include "synth_controls.hpp"

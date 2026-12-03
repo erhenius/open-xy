@@ -25,6 +25,9 @@ struct ControlMachine {
     const char* page;
     i32 defaults[8];
     bool shared_lfo;  // explicitly use the shared M4 page; otherwise all page keys belong to the machine
+    u8 midi_control;  // 0, or one parameter CC (12..47) on the host's track
+    bool pitch_pad;
+    u8 file_prefix_length;  // registered leading characters of the machine ID
     u32 engine() const { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(id)); }
     u32 page_id() const { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(page)); }
 };
@@ -43,6 +46,7 @@ void control_stock_set(u32 track, u32 index, i32 value);
 const i32 kAuxMark = 0x4f584155, kAuxRelease = 0x4f58524c;  // "OXAU", "OXRL"
 // The aux service (aux_tracks.cpp), linked only for a machine that takes over aux
 // tracks: its entry points, which its startup fills in; null without it.
+enum class AuxGesture { page, leave_page, click, turn };
 struct AuxService {
     u32 (*engine)(u32 track);           // the engine of the machine holding an aux track, or 0
     void (*tick)();                     // once per GUI tick, before the machines run
@@ -51,6 +55,7 @@ struct AuxService {
     // Restore one pattern's kept controls; null clears only that pattern.
     void (*restore)(u32 track, u32 pattern, const i32* controls);
     void (*forget)();                   // before a load and for a new project: nothing kept
+    bool (*gesture)(u32 track, AuxGesture kind, u32 position, const i32* event);
 };
 }}
 

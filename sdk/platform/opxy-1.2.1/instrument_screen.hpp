@@ -5,6 +5,7 @@ namespace opxy { namespace platform {
 struct InstrumentScreenOffer {
     u32 track, page;
     void (*selected)(u32, bool);
+    bool (*hide_track_menu)();
 };
 }}
 

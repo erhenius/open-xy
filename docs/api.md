@@ -937,6 +937,103 @@ next tick. Pages show an overlaid parameter's overlay, whether or not the
 sequencer plays; for a moment after the parameter's encoder is turned, they
 show the track's own value, which the turn changes.
 
+GUI track controllers and their screen callbacks can include
+`<opxy/control_panel.hpp>` (SDK 1.37). In `opxy::control::panel`,
+`selected_track()` includes the AUX tracks and `instrument_module()` reads the
+current instrument tab. `instrument_track_active()` checks that the project is outside
+a load and the panel selects an instrument track. The compositor's `selected` callback determines screen ownership.
+`shift_held()`, `held(Key::tempo)`, `held(Key::instrument)`,
+`encoder_held(0..3)`, and `track_held(0..7)` read physical levels independently
+of encoder turns and key events. Multiple readers can observe the same hold.
+
+SDK 1.38 lets a unique AUX controller supply `overlay.instrument_input`
+alongside its registered instrument screen. The compositor must select that
+screen before instrument encoder events can reach it. A true return from
+`press(encoder)` consumes the stock click. A true return from `turn(track)`
+makes stock process a zero-motion event. Set `sample_pulses` to receive the
+four physical encoder words through `input.instrument_pulses` during the
+controller callback. The pointer is null outside an eligible selection. Clear
+partial motion when the track, tab, modifiers or screen grant changes.
+
+An AUX controller using shifted module or encoder keys declares
+`resources.trackControl.panelKeys: true`. Set `key_mask` bits 6..9 for module
+keys or 10..13 for encoder keys and supply `key(track, code, down)`. A new
+press can be accepted on the selected instrument screen or the controller's
+own foreground AUX view. A claimed press consumes its repeats and release.
+The release reaches the callback only while the same owner, view, project,
+scene and pattern are eligible. An installed extension chord gets first
+choice of a new press. Both services use the stock queue's existing site.
+
+SDK 1.39 exposes the instrument engine layout in `<opxy/engine_controls.hpp>`.
+GUI controllers can call `opxy::control::engine_slots(track, steps)` for the
+mask of stored engine words and their SDK step counts. A registered engine
+exposes the eight words except explicitly empty slots, including words outside
+its encoder layout. Stock exposes four primary words with zero SDK step counts.
+`engine_page(track, page)` reads the selected engine tab's primary, alternate
+and currently shown slots per encoder. Empty positions use `no_engine_slot`.
+The registered screen's unshifted press callback may call
+`switch_engine_page(track)` to switch the whole bank. It returns false when
+the track has no available alternate or the screen cannot take that click.
+
+SDK 1.40 lets a unique AUX controller set `overlay.own_aux_gestures` on each
+tick. Its selected M1 page reports first and repeated clicks plus signed detents through
+`input.aux_gestures`. Detents remember whether Shift was held when they arrived.
+Stock chords keep priority. M2/M3 return from a shared M4 LFO to the controller.
+A registered instrument screen can use `instrument_input.hide_track_menu`
+to suppress the held-track menu while it draws that view, and `scrambled` to
+observe a stock scramble. `read_instrument_words` reads a batch of selected
+instrument words for display. In the AUX callback, `host_has_locks` and
+`host_lfo_targets` report automation on a slot. `edit_host_parameter` uses
+the stock parameter edit path, including sequencer recording when armed.
+
+Under `resources.trackControl`, `midiControl` reserves one CC from 12 to 47
+on the assigned AUX track. `take_midi_control` consumes the latest matching
+value once. `pitchPad: true` permits `request_pitch_pad`. A held contact
+finishes with its current owner, and `pitch_pad_waiting` reports a pending
+handover. Each stock hook is enabled independently by its declaration.
+
+`<opxy/controller_project.hpp>` provides an assignment-scoped handle.
+Acquire it inside the callback. A project change or reassignment expires it.
+`snapshot` reads the selected patterns and engine shift controls, and
+`read_current` batches stored reads during the callback. Use output only on
+success. `departed` and `restore` support undoing an edit in a pattern that
+has ceased playing. Restoration checks the owner, slot allocation, engine,
+filter and expected stored value before writing.
+
+`<opxy/controller_files.hpp>` provides bounded file operations during an
+unmuted AUX callback. Declare a unique `filePrefix` matching the start of the
+machine ID, beginning with a lowercase letter, followed by up to 15 lowercase
+letters or digits. Pass a flat suffix such as `bank-a.dat` to access
+`/fat32/<prefix>-bank-a.dat`. Each transfer is limited to 8192 bytes.
+`read` returns the byte count or `files::error`. Without creation enabled,
+an unsuccessful open returns zero. An interrupted write may leave a partial
+file. Controllers own their on-disk format and recovery policy.
+
+For a conditional edit (SDK 1.36), call
+`input.store_if_current(track, index, expected, value, result)` during
+`control()`. Supply nonnegative raw stored words and a completion function.
+The SDK checks the expected word when queuing and immediately before applying.
+It also checks the project, scene, controller, host pattern, target pattern,
+target engine and filter, and the controller's mute state. A refusal at queue
+time returns false. Each accepted request calls
+`result(host, track, index, expected, value, applied)` once on the GUI thread
+after the control callback. Record an original value for restoration only
+when `applied` is true. Keep the completion function bounded.
+
+A controller whose transaction spans several tracks can set
+`overlay.stored_context_current` to a bounded, read-only GUI function. The SDK
+calls it before each conditional commit. Returning false rejects that entry.
+The callback is cleared for each controller tick.
+
+Both store APIs append to the same 16 entries per tick, in call order. Append
+through the APIs and leave queued entries intact. Each word succeeds or fails
+independently. For a packed parameter, compare and submit the whole word.
+A successful conditional write updates storage. If the sounding word still
+follows the original value it also updates the voice through the live setter.
+An active lock, a diverging live word (including a playing Shift row), or
+another controller's overlay keeps playing. Conditional writes do not record
+sequencer locks.
+
 A step's parameter lock plays as written: while a lock holds a parameter, no
 overlay is written over it. The lock ends when stock sets the parameter to
 something else, a step (24 ticks) after it was written if the track then plays
@@ -2036,7 +2133,7 @@ names the stock file and asks for a rename. An extension's artwork file in
 | Field | Contract |
 | --- | --- |
 | `schema` | 1 |
-| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.35 and builds 1.0 to 1.35 machines. From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
+| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.36 and builds 1.0 to 1.36 machines. From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
 | `kind` | `synth`, `drum`, `sample`, `effect` or `player` |
 | `description` | Plain text of at most 160 characters, shown by the builder and preview |
 | `title` | Optional (SDK 1.32): the machine's name in the builder, 1 to 40 printable characters with no surrounding spaces, where it should differ from the name the OP-XY shows (`definition.json` `name`). The builder lists and searches it, and its details name what the OP-XY shows. Without it the builder shows `name` |

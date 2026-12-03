@@ -426,6 +426,15 @@ async function kindsFixture() {
   return {base, pack};
 }
 
+test('an AUX pack requesting shifted keys needs the shared queue handler', async () => {
+  const {base, pack} = await kindsFixture();
+  pack.machines[2].features.push('panelKeys');
+  await assert.rejects(importMachinePack(base, pack), /needs the panel_keys?(_queue)? service/);
+  await withServices(base, ['panel_keys', 'panel_key_queue']);
+  const candidate = await importMachinePack(base, pack);
+  assert.ok(candidate.machines.find(m => m.id === 'third').features.includes('panelKeys'));
+});
+
 test('a pack carries every kind a native build makes, as the site builds them', async () => {
   const {base, pack} = await kindsFixture();
   const candidate = await importMachinePack(base, pack);

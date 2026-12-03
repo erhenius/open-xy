@@ -1,5 +1,7 @@
 // The runtime and the 1.2.1 adapter end to end, with stock doubles at their mapped
 // addresses and the SDK's probe extension (tests/fixtures/extension_probe) subscribed.
+#include "panel_events.hpp"
+extern "C" { decltype(sdk_panel_event) sdk_panel_event = nullptr; }
 #include <extension_runtime.cpp>
 #include <extension_probe.cpp>
 #include <extension_collection.cpp>
@@ -241,6 +243,16 @@ int main() {
     consume_record=true; key(50,true); CHECK(!seen.control.accepted); key(50,false); consume_record=false;
     input_enabled=0; key(10,true); CHECK(!seen.control.accepted); input_enabled=1;
     CHECK(!writes && !undos && !popups);
+    const u32 before_panel = event_calls;
+    sdk_panel_event = [](opxy::platform::PanelEvent kind, u32 track, u32 code) {
+        using E = opxy::platform::PanelEvent;
+        return track == selected && code == 11 && (kind == E::key_down || kind == E::captured_up);
+    };
+    key(11,true); key(11,false);
+    CHECK(event_calls == before_panel);
+    key(12,true); key(12,false);
+    CHECK(event_calls == before_panel + 2 && seen.control.key == 12 && !seen.control.pressed);
+    sdk_panel_event = nullptr;
 
     // A write replaces the sequence in one undo transaction and publishes once.
     fill_pattern(120);
