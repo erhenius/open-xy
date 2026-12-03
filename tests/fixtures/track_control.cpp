@@ -821,5 +821,22 @@ int main() {
     require(!sdk_control_turn_offer(2, 5, up) && seen_shift == 0, "Turn taken after the copy stopped asking");
     engines[2] = 0;
     tick(0, "Nothing to release");
+    // A different AUX machine on CV stores both packed Shift words through stock.
+    aux_engines[11] = 42;
+    value(0, 36) = 10;
+    value(0, 37) = 20;
+    plan_stored({{0, 36, 0, 101}, {0, 37, 0, 202}});
+    const u32 before_shift_sets = sets;
+    tick(0, "A foreign AUX store used the live-only writer");
+    require(sets == before_shift_sets + 2, "A foreign AUX machine bypassed the stock Shift setter");
+    require(base(0, 36) == 101 && value(0, 36) == 101 &&
+            base(0, 37) == 202 && value(0, 37) == 202, "Stored and live Shift words disagree");
+    playing[1] = 1;
+    sdk_param_step_set(kProject, 0, 36, 555);
+    plan_stored({{0, 36, 0, 333}});
+    const u32 before_locked_set = sets;
+    tick(0, "A foreign AUX store overwrote a playing Shift lock");
+    require(sets == before_locked_set && base(0, 36) == 333 && value(0, 36) == 555,
+            "A locked Shift store must change only the saved word");
     return 0;
 }

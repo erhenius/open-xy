@@ -300,7 +300,8 @@ void store(u32 host) {
         const i32 value = e.value < 0 ? 0 : e.value;
         // Each pending Morph word was authorized during this very callback.
         // Recheck session, lock and stored CURRENT just before stock mutation.
-        if(host==kMorphHost && morph_unique_owner()) {
+        const bool morph_owns_write = host == kMorphHost && morph_unique_owner();
+        if (morph_owns_write) {
             if(i>=control::store_capacity || !morph_pending[i].accepted ||
                !morph_check(morph_session) || muted(kMorphHost) ||
                stock<u32(u32)>(0x8d587708)(e.track)!=morph_pending[i].block ||
@@ -310,7 +311,7 @@ void store(u32 host) {
             }
             morph_pending[i].accepted=false;
         }
-        const bool shift_word=host==kMorphHost && (e.index==36u || e.index==37u);
+        const bool shift_word = morph_owns_write && (e.index == 36u || e.index == 37u);
         const bool shift_live_unchanged=shift_word && live(e.track,e.index)==morph_pending[i].current;
         *at<i32>(stock<u32(u32)>(0x8d587708)(e.track) + 0x3864 + e.index * 4) = value;
         if(shift_word) {
@@ -320,7 +321,7 @@ void store(u32 host) {
             continue;
         }
         if (lock_holds(e.track, e.index)) continue;
-        if(host==kMorphHost && morph_unique_owner())live_set(e.track,e.index,value);
+        if (morph_owns_write) live_set(e.track, e.index, value);
         else param_set(kProject,e.track,e.index,value);
         opxy::platform::control_stock_set(e.track, e.index, value);
     }
