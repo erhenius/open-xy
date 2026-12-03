@@ -7,6 +7,7 @@
 #include "players.hpp"
 #ifdef OPXY_HOCKET_PLAYER
 #include "hocket_probe.hpp"
+#include "player_lifetimes.hpp"
 #include "hocket_settings.hpp"
 #include "hocket_pitch_axis.hpp"
 #endif
@@ -70,7 +71,9 @@ static opxy::player::Controls authored_controls(void* object) {
     settings(static_cast<const u32*>(object)[1]).apply(c);
     return c;
 }
+static opxy::platform::PlayerLifetimes instances;
 static void editor_init(u32 track) {
+    instances.constructed(track);
     auto& g=settings(track).grid;
     g.page=0; g.editEnabled=false;
     if (g.capture.armed()) ++g.capture.session;
@@ -157,6 +160,18 @@ struct HandoffPort {
         maintain_clock(object);
     }
 };
+
+// All changes to notes happen on the sequencer. Factory/editor initialization
+// only publishes a counter. A transition is rare; ordinary calls check the
+// eight stock slots without walking any event, voice or lease tables.
+static void sync_instances(u32 retiring = 0) {
+    HandoffPort ports[8];
+    const u32 changed = retiring | instances.changes([&](u32 track) {
+        ports[track].object = opxy::platform::player_object(track, @PREFIX@_player_vtable);
+        return ports[track].valid();
+    });
+    if (changed) @NAMESPACE@::retire_routes(ports, changed);
+}
 #endif
 // +0x14: note-on (object, note, 0, flag, velocity) from the sequencer, live
 // or played back. Returning 1 takes the note; 0 lets the instrument play it.
@@ -168,6 +183,7 @@ static u32 press(void* object, u32 note, u32, u32, u32 velocity) {
     }
     HandoffPort port = {object};
     if (port.track()>=8) return 0;
+    sync_instances();
     @NAMESPACE@::press_key(state(object), port, note, velocity);
     maintain_clock(object);
 #else
@@ -182,6 +198,7 @@ static u32 press(void* object, u32 note, u32, u32, u32 velocity) {
 static void release(void* object, u32 note) {
 #ifdef OPXY_HOCKET_PLAYER
     HandoffPort port={object};
+    sync_instances();
     @NAMESPACE@::release_key(state(object),port,note);
     maintain_clock(object);
 #else
@@ -193,7 +210,9 @@ static void release(void* object, u32 note) {
 static void reset_player(void* object) {
 #ifdef OPXY_HOCKET_PLAYER
     HandoffPort port={object};
+    sync_instances();
     @NAMESPACE@::expire(state(object),port,true);
+    if (port.track() < 8) sync_instances(1u << port.track());
     opxy::platform::player_clock_pending(object,false);
 #endif
     opxy::platform::stock<void(void*)>(opxy::platform::kMaestroReset)(object);
@@ -202,7 +221,9 @@ static void reset_player(void* object) {
 static void all_off(void* object) {
 #ifdef OPXY_HOCKET_PLAYER
     HandoffPort port={object};
+    sync_instances();
     @NAMESPACE@::expire(state(object),port,true);
+    if (port.track() < 8) sync_instances(1u << port.track());
     opxy::platform::player_clock_pending(object,false);
 #endif
     opxy::platform::stock<void(void*)>(opxy::platform::kMaestroAllOff)(object);
@@ -213,6 +234,8 @@ static void all_off(void* object) {
 static void step_player(void* object) {
 #ifdef OPXY_HOCKET_PLAYER
     HandoffPort port = {object};
+    const State& active = state(object);
+    if (active.sounding || active.eventCount || active.leaseCount || active.wakeSources) sync_instances();
     @NAMESPACE@::tick(state(object), port);
 #else
     apply_updates(object);
