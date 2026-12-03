@@ -52,7 +52,7 @@ void write32(u8* p,u32 v) {
 }
 void send_report(const u8* p,u32 size) {
     // Stock's 0xb5 status sender at 8d4d699c uses this queue and addressing.
-    stock<Enqueue>(0x11a00ec0)(platform::at<void>(0x841460b4),reportType,p,size,0,255,255);
+    stock_whole<Enqueue, 0x11a00ec0>()(platform::at<void>(0x841460b4),reportType,p,size,0,255,255);
 }
 bool report(const u8* m) {
     const u8* p=m+4;
@@ -146,7 +146,7 @@ u32 sdk_hprobe_emit(u32 ctx,u32 track,u32 pitch,u32 a,u32 b,u32 vel,u32 d,
     return result;
 }
 u32 sdk_hprobe_queue(void* queue,u32 type,const u8* p,u32 n,u32 flags,u32 src,u32 dst) {
-    auto send=stock<Enqueue>(0x11a00ec0);
+    auto send=stock_whole<Enqueue, 0x11a00ec0>();
     if (!sending.owner || type!=0x98 || n!=8 || p[0]!=sending.dest)
         return send(queue,type,p,n,flags,src,dst);
     alignas(4) u8 extended[20];
