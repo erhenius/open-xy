@@ -374,7 +374,10 @@ u32 sdk_lock_step(u32 project, u32 track, u32 position) {
     return result;
 }
 
+#include "hocket_project_format.hpp"
+extern "C" bool sdk_hocket_save(const void*,opxy::u8*) __asm__("sdk_hocket_save") __attribute__((weak));
 u32 sdk_step_locks_size(void* project, u32 budget) {
+    if (sdk_hocket_save) budget=budget>hocket_format::hocket_reserve?budget-hocket_format::hocket_reserve:0;
     saved_limit = 0;
     Pool& pool = live();
     // Only the active project's values are known; another buffer saves no section.

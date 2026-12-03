@@ -54,6 +54,14 @@ u32 sdk_companion_reserved;
 
 namespace {
 typedef void File;
+// Hocket's optional native unit owns the live player settings.
+extern "C" {
+bool sdk_hocket_save(const void*,opxy::u8*) __asm__("sdk_hocket_save") __attribute__((weak));
+void sdk_hocket_load(const void*,const opxy::u8*) __asm__("sdk_hocket_load") __attribute__((weak));
+void sdk_hocket_clear() __asm__("sdk_hocket_clear") __attribute__((weak));
+}
+#include "hocket_project_format.hpp"
+using namespace hocket_format;
 // newlib, as stock's project reader and writer call it (8d590d7c, 8d590e28, 8d591304, 8d590da2).
 File* file_open(const char* path, const char* mode) {
     return stock<File*(const char*, const char*)>(0x8fed0348)(path, mode);
@@ -155,6 +163,19 @@ private:
     u32 length_ = 0;
 };
 
+void write_hocket(Writer& w,const opxy::u8* data) {
+    w.put("    \"open-xy.hocket\": {\"version\":3,\"data\":\"");
+    const char abc[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    for (u32 i=0;i<hocket_bytes;i+=3) {
+        const u32 b=i+1<hocket_bytes?data[i+1]:0, c=i+2<hocket_bytes?data[i+2]:0;
+        const u32 value=(u32(data[i])<<16)|(b<<8)|c;
+        w.byte(abc[value>>18]); w.byte(abc[(value>>12)&63]);
+        w.byte(i+1<hocket_bytes?abc[(value>>6)&63]:'=');
+        w.byte(i+2<hocket_bytes?abc[value&63]:'=');
+    }
+    w.put("\"},\n");
+}
+
 // What the companion's sections besides open-xy.control and open-xy.locks may take: its
 // envelope, open-xy.master-filter and each machine open-xy.machines lists.
 u32 locks_budget() {
@@ -166,7 +187,7 @@ u32 locks_budget() {
     return rest < kLimit ? kLimit - rest : 0;
 }
 
-void write_companion(void* project, u32 bytes, u32 crc) {
+void write_companion(void* project, u32 bytes, u32 crc, const opxy::u8* hocket) {
     File* file = file_open(companion, "wb");
     if (!file) return;
     // open-xy.locks, after its garbage collection: its size first, then the sections
@@ -180,8 +201,10 @@ void write_companion(void* project, u32 bytes, u32 crc) {
     w.hex(crc);
     w.put("\"\n  },\n  \"sections\": {\n");
     // Track control's section goes here, before open-xy.machines, written to the file directly.
+    sdk_companion_reserved+=hocket?hocket_reserve:0;
     w.flush();
     sdk_project_kept(file);
+    if (hocket) { write_hocket(w,hocket); w.flush(); }
     if (locks) sdk_project_locks_write(file);
     sdk_companion_reserved = 0;
     w.put("    \"open-xy.machines\": {\n      \"machines\": {");
@@ -741,6 +764,51 @@ bool binding_member(Parser& p, u32& bytes, u32& crc, bool& valid) {
     return read;
 }
 
+opxy::u8 hocket_data[hocket_bytes];
+bool hocket_present, hocket_bound;
+bool read_hocket(Parser& p) {
+    hocket_present=false;
+    if (p.peek()!='{') return p.skip();
+    u32 version=0,count=0;
+    bool version_ok=false,data_ok=false;
+    const bool read=p.object([&](const Text& k) {
+        if (k.is("version")) return p.natural(version,version_ok);
+        if (!k.is("data")) return p.skip();
+        count=0; data_ok=false;
+        if (p.peek()!='"') return p.skip();
+        return p.base64([&](u32 b) {
+            if (count<hocket_bytes) hocket_data[count]=b;
+            ++count;
+        },data_ok);
+    });
+    if (read && version_ok && data_ok) {
+        hocket_present=version==3 && count==hocket_bytes;
+        if (version==2 && count==hocket_bytes) {
+            // Old 50,55,60,65,67,70,75 pair percentages in the signed scale.
+            const opxy::u8 savedSwing[]={19,21,23,25,26,27,29};
+            for (u32 t=0;t<track_count;++t) {
+                auto& swing=hocket_data[t*track_bytes+16];
+                if (swing>=sizeof savedSwing) return read;
+                swing=savedSwing[swing];
+            }
+            hocket_present=true;
+        }
+        if (version==1 && count==old_track_bytes*track_count) {
+            // Expand from the end so the unread 16-byte records stay intact.
+            for (u32 t=track_count;t--;) {
+                auto* dst=hocket_data+t*track_bytes;
+                auto* src=hocket_data+t*old_track_bytes;
+                if (src[6]>48) return read;
+                for (u32 i=old_track_bytes;i--;) dst[i]=src[i];
+                dst[16]=19; // Straight on the signed swing scale.
+                dst[6]=dst[17]=0; // Discard legacy Spray transpose.
+            }
+            hocket_present=true;
+        }
+    }
+    return read;
+}
+
 // Any other owner's section: false only for malformed JSON; `ok` says it is an object
 // with a positive integer version.
 bool other_section(Parser& p, bool& ok) {
@@ -878,6 +946,7 @@ bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
         if (key.is("project")) return binding_member(p, bytes, crc, binding);
         if (!key.is("sections")) return p.skip();
         // Only the last sections object counts.
+        hocket_present=false;
         applies = false;
         master_applies=false;master_defaults();
         locks_ok = false;
@@ -888,6 +957,7 @@ bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
         if (!sections) return p.skip();
         bool machines_ok = true;
         const bool members = p.object([&](const Text& name) {
+            if (sdk_hocket_load && name.is("open-xy.hocket")) return read_hocket(p);
             if (!section_name(name)) {
                 valid = false;
                 return p.skip();
@@ -917,6 +987,7 @@ bool read_document(File* file, u32& bytes, u32& crc, bool& applies) {
 // Rewrites every pattern's machine number on the instrument, CV and send tracks
 // (docs/abi-1.2.1.md, project companions).
 void remap(unsigned char* project) {
+    hocket_bound=hocket_present;
     for (u32 track = 0; track < 16; ++track) {
         if (track >= 8 && track < 14 && track != 11) continue;  // the other aux tracks hold no machine number
         const u32* map = track < 14 ? engine_map : effect_map;
@@ -933,6 +1004,7 @@ void remap(unsigned char* project) {
 
 // Applies the companion; true when its open-xy.locks section is valid and it matches.
 bool apply_companion(void* project, const char* path) {
+    hocket_bound=hocket_present=false;
     if (!companion_path(path, read_companion_path)) return false;
     File* file = file_open(read_companion_path, "rb");
     if (!file) return false;  // no companion: the numbers are read as saved
@@ -951,10 +1023,14 @@ bool apply_companion(void* project, const char* path) {
 }
 
 u32 sdk_project_save(void* project, const char* path) {
+    // Capture the matching Hocket settings while entering stock serialization.
+    // Later edits and project changes during file I/O belong to the next save.
+    opxy::u8 hocket[hocket_bytes];
+    const bool captured=path && sdk_hocket_save && sdk_hocket_save(project,hocket);
     const u32 saved = save(project, path);
     u32 bytes, crc;
     if (saved && path && companion_path(path, companion) && measure(path, chunk, bytes, crc))
-        write_companion(project, bytes, crc);
+        write_companion(project, bytes, crc, captured?hocket:nullptr);
     return saved;
 }
 
@@ -969,7 +1045,33 @@ u32 sdk_project_load(void* project, const char* path) {
     const u32 loaded = deserialize(project, path);
     if (loaded && project && path) {
         sdk_project_locks_loaded(project, apply_companion(project, path));
+        if (sdk_hocket_load) sdk_hocket_load(project,hocket_bound?hocket_data:nullptr);
         sdk_project_loaded(path);
     }
     return loaded;
+}
+
+
+// Shared SDK New and Random Project operations, including builds without an
+// auxiliary control machine. Keep any installed control service in the call chain.
+extern "C" {
+u32 sdk_project_clear(u32,u32,u32) __asm__("sdk_project_clear") __attribute__((weak));
+u32 sdk_project_clear_random(u32,u32,u32) __asm__("sdk_project_clear_random") __attribute__((weak));
+u32 sdk_hocket_new(u32,u32,u32) __asm__("sdk_hocket_new");
+u32 sdk_hocket_random(u32,u32,u32) __asm__("sdk_hocket_random");
+}
+namespace {
+using ClearProject=u32(*)(u32,u32,u32);
+u32 clear_hocket(ClearProject clear,u32 a,u32 b,u32 c) {
+    const bool enabled=sdk_hocket_clear && !opxy::platform::word(0x840a0528);
+    const u32 result=clear(a,b,c);
+    if (enabled) sdk_hocket_clear();
+    return result;
+}
+}
+u32 sdk_hocket_new(u32 a,u32 b,u32 c) {
+    return clear_hocket(sdk_project_clear?sdk_project_clear:stock<u32(u32,u32,u32)>(0x8d588114),a,b,c);
+}
+u32 sdk_hocket_random(u32 a,u32 b,u32 c) {
+    return clear_hocket(sdk_project_clear_random?sdk_project_clear_random:stock<u32(u32,u32,u32)>(0x8d588988),a,b,c);
 }

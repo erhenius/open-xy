@@ -81,6 +81,13 @@ const Player* owned(u32 type) {
 // The first parameter each track's page shows, 0 or 4. A player starts on its
 // first page whenever it is built.
 u8 rows[kTracks];
+PlayerEditor* editors;
+
+const PlayerEditor* editor_for(const Player* p) {
+    for (PlayerEditor* e=editors;e;e=e->next)
+        if (e->vtable==p->vtable) return e;
+    return nullptr;
+}
 
 // The selected track's player when a press switches its page: a paged player
 // whose own page is in place. Stock places a page at GUI startup when its slot
@@ -101,6 +108,8 @@ void count_click(u32 encoder) {
     const u32 track = selected_track();
     if (!p || track >= kTracks) return;
     if (void* object = player_object(track, p->vtable)) {
+        if (const PlayerEditor* e=editor_for(p))
+            if (e->click(track,encoder)) return;
         volatile PlayerInput* input = player_input(object);
         input->clicks[encoder] = static_cast<opxy::u8>(input->clicks[encoder] + 1);
     }
@@ -127,6 +136,12 @@ bool equal(const StockString* string, const char* name) {
         if (text[i] != name[i]) return false;
     return true;
 }
+}
+
+void register_player_editor(PlayerEditor* editor) {
+    for (PlayerEditor* e=editors;e;e=e->next) if (e==editor) return;
+    editor->next=editors;
+    editors=editor;
 }
 
 void* player_state(void* object) { return bytes(object) + kStateOffset; }
@@ -171,6 +186,11 @@ opxy::player::Controls player_controls(void* object) {
     return controls;
 }
 
+void player_clock_pending(void* object,bool pending) {
+    volatile u32& held=*reinterpret_cast<volatile u32*>(bytes(object)+kHeld);
+    player_clock_record(reinterpret_cast<ChordRecord*>(bytes(object)+kRecords),held,pending);
+}
+
 void play_plan(void* object, u32 root, const Plan& plan) {
     volatile u32& held = *reinterpret_cast<volatile u32*>(bytes(object) + kHeld);
     if (!plan.count) return;  // silent input must not alter an existing root
@@ -211,7 +231,10 @@ void* sdk_player_build(u32 track, u32 type, u32) {
         }
         for (u32 i = 0; i < 4; ++i) input->clicks[i] = 0;
         *static_cast<const void* const**>(object) = p->vtable;
-        if (track < kTracks) rows[track] = 0;
+        if (track < kTracks) {
+            rows[track] = 0;
+            if (const PlayerEditor* e=editor_for(p)) e->init(track);
+        }
     }
     return object;
 }
@@ -248,6 +271,10 @@ u32 sdk_player_turn(u32 index, const opxy::i32* event) {
     const Player* p = owned(stock<u32()>(kSelectedType)());
     if (!p) return 0;
     const u32 track = selected_track();
+    if (const PlayerEditor* e=editor_for(p)) {
+        if (track<kTracks && page_selected==kMaestroPage && player_object(track,p->vtable) &&
+            e->turn(track,index&3,event[1],shift_held())) return 1;
+    }
     const u32 row = paged(track) ? player_row(track) : 0;
     // The shift row first: an absent main slot does not block Shift on its encoder.
     if (p->shift && track < kTracks && shift_held()) {
@@ -271,8 +298,9 @@ u32 sdk_player_turn(u32 index, const opxy::i32* event) {
         stock<void(u32, u32, const opxy::i32*)>(0x8d586538)(track, slot, event);
     } else if (event[1]) {
         const opxy::i32 value = stock<const opxy::i32*(u32)>(kParameters)(track)[slot];
-        stock<void(u32, u32, opxy::i32)>(0x8d586474)(track, slot,
-            player_enum_turn(value, choices, event[1]));
+        const opxy::i32 next=p->enum_turn ? p->enum_turn(slot,value,choices,event[1]) :
+                                           player_enum_turn(value,choices,event[1]);
+        stock<void(u32, u32, opxy::i32)>(0x8d586474)(track,slot,next);
     }
     return 1;
 }

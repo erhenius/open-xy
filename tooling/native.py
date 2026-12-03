@@ -35,6 +35,7 @@ from .pipeline import (NO_WINDOW, PROFILE, ROOT, add_overwrite_argument, check_p
                        fresh_output, host_pins, host_platform,
                        hidden_process, read, require_release_host, resolve_toolchain, save_json, tool_paths)
 from .startup import LOCK_CALLS, generate as generate_startup
+from . import hocket_probe
 
 LINKER = 'linker/opxy-1.2.1.ld'
 TARGET = 'opxy-1.2.1'
@@ -291,6 +292,8 @@ def configuration(entries=None, layout=None, memory=STANDARD):
     for m in machines:
         if m.kind == 'player':
             definitions[m.prefix + '_player_id'] = m.identity['player']
+            if m.id == 'hocket':
+                profile = hocket_probe.extend(profile)
             definitions[m.prefix + '_page_id'] = m.identity['page']
         elif m.kind == 'effect':
             definitions[m.prefix + '_fx_id'] = m.identity['effect']
@@ -559,6 +562,9 @@ def plan(machines, profile=None):
                      *(('control',) if track_control(m) else ()))
         elif m.kind == 'player':
             steps = ('player_object',)
+            if m.id == 'hocket':
+                units.extend(hocket_probe.units())
+
         elif m.kind == 'effect':
             steps = ('registration', 'fx_object', *(('display', 'screen') if m.display != 'stock' else ()))
         else:
@@ -712,6 +718,7 @@ UNIT_SERVICES.update(dict.fromkeys(('device_identity', 'device_identity_hooks'),
 UNIT_SERVICES[rom_float.UNIT] = rom_float.SERVICE
 
 
+@hocket_probe.with_service
 def service_users(machines):
     """What a native build's services are chosen by: its machines' kinds, the features
     they declare ('trackControl', 'auxTrack', 'hidePages', 'padMix', 'synthShift': a synth's

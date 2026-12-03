@@ -5,6 +5,9 @@
 #include "registration.hpp"
 #include "screen_player.hpp"
 namespace {
+#ifdef OPXY_HOCKET_PLAYER
+#include "hocket_renderer.hpp"
+#else
 struct Page {
     static const bool paged = @PAGED@;
     static const char* const ids[@ID_COUNT@];
@@ -22,6 +25,7 @@ const char* const Page::ids[@ID_COUNT@] = {
 };
 const char* const Page::titles[8] = {@TITLES@};
 typedef opxy::screen::PlayerPage<Page> Renderer;
+#endif
 }
 OPXY_SCREEN(Renderer, "@PREFIX@", "@NAME@.svg", @PAGE_LIMIT@, sizeof(Renderer::Object))
 namespace {
@@ -33,5 +37,14 @@ const opxy::platform::Screen page_screen = {
 }
 // GUI startup: construct the page in its slot; once it is in place the
 // compositor may paint it for the Maestro page.
-int @PREFIX@_screen_register() { return opxy::platform::register_player_page(&page_record, &page_screen); }
+int @PREFIX@_screen_register() {
+    const int placed=opxy::platform::register_player_page(&page_record,&page_screen);
+#ifdef OPXY_HOCKET_PLAYER
+    if (placed==1) {
+        static opxy::platform::PlayerEditor editor={@PREFIX@_player_vtable,nullptr,editor_init,editor_click,editor_turn};
+        opxy::platform::register_player_editor(&editor);
+    }
+#endif
+    return placed;
+}
 int @PREFIX@_screen_ready() { return sdk_screen_ready(&page_record, &page_screen); }
