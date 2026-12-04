@@ -49,9 +49,9 @@ void update_plan(void*, const player::Update&) { require(false); }
 extern "C" const char probeplayer_player_id[] = "";
 int main() {
     const auto table = probeplayer_player()->vtable;
-    const auto on = reinterpret_cast<u32(*)(void*,u32,u32,u32,u32)>(table[5]);
-    const auto off = reinterpret_cast<void(*)(void*,u32)>(table[6]);
-    const auto step = reinterpret_cast<void(*)(void*)>(table[13]);
+    const auto on = reinterpret_cast<u32(*)(void*,u32,u32,u32,u32)>(const_cast<void*>(table[5]));
+    const auto off = reinterpret_cast<void(*)(void*,u32)>(const_cast<void*>(table[6]));
+    const auto step = reinterpret_cast<void(*)(void*)>(const_cast<void*>(table[13]));
     const auto advance = [&](u32 n) {
         while (n--) for (auto& t : tracks) if (t.present && (t.clock || t.sounding)) step(&t);
     };
@@ -89,7 +89,7 @@ int main() {
         require(!receiver.sounding);
     }
     for (unsigned method = 7; method <= 10; method += 3) {
-        const auto clear = reinterpret_cast<void(*)(void*)>(table[method]);
+        const auto clear = reinterpret_cast<void(*)(void*)>(const_cast<void*>(table[method]));
         require(key(0,80,94)); advance(60);
         clear(&tracks[0]); require(!receiver.sounding);
         require(key(0,80,94)); clear(&receiver); advance(60);

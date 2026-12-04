@@ -324,11 +324,14 @@ template<class Function> Function* stock(u32 address) { return reinterpret_cast<
 ''', encoding='utf-8')
         binary = self.root / ('adapter.exe' if os.name == 'nt' else 'adapter')
         flags = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
-        subprocess.run([HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I'+str(self.root),
-                        '-I'+str(ROOT/'sdk/include'), '-I'+str(PLATFORM),
-                        *defines, str(ROOT/'tests/fixtures'/fixture), '-o', str(binary)],
-                       check=True, capture_output=True, timeout=120, **flags)
-        subprocess.run([str(binary)], check=True, capture_output=True, timeout=30, **flags)
+        compile_result = subprocess.run(
+            [HOST_CXX, '-std=c++11', '-O2', '-Wall', '-Werror', '-I'+str(self.root),
+             '-I'+str(ROOT/'sdk/include'), '-I'+str(PLATFORM),
+             *defines, str(ROOT/'tests/fixtures'/fixture), '-o', str(binary)],
+            capture_output=True, text=True, timeout=120, **flags)
+        self.assertEqual(compile_result.returncode, 0, compile_result.stdout + compile_result.stderr)
+        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30, **flags)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
     def test_player_handoffs_preserve_ownership(self):
