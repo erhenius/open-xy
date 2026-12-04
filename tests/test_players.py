@@ -62,7 +62,13 @@ class PlayerNativeLink(unittest.TestCase):
                     machine.mkdir()
                     source = route_adapter(machine, name)
                 native.compile_cxx(compiler, assembler, source, obj, native.includes())
-                obj.write_bytes(native.normalize_object(obj.read_bytes()))
+                data = native.normalize_object(obj.read_bytes())
+                sections, _, _ = native.object_tables(data)
+                # This relocatable link alone accepts startup tables that the firmware link rejects.
+                startup = [section for section, _, size in sections if size and
+                           section.startswith(('.init_array', '.ctors', '.fini_array', '.dtors'))]
+                self.assertEqual(startup, [], f'{name} requires startup code: {startup}')
+                obj.write_bytes(data)
                 objects.append(str(obj))
             linker = compiler.with_name('bfin-elf-ld' + compiler.suffix)
             result = subprocess.run([str(linker), '-r', *objects, '-o', str(root / 'routing.o')],

@@ -102,7 +102,8 @@ struct Endpoints {
     static bool press(void* object, u32 note, u32 velocity) { return receive_press(object, note, velocity); }
     static void release(void* object, u32 note) { receive_release(object, note); }
 };
-opxy::platform::ReceiverSlots<Endpoints> slots;
+// Initialize the whole table in BSS so it needs no startup constructor.
+opxy::platform::ReceiverSlots<Endpoints> slots = {};
 using Routes = opxy::platform::PlayerRoutes<Endpoints>;
 void retire(void* object) {
     slots.sync(object);
