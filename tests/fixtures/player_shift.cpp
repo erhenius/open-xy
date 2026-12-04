@@ -8,11 +8,6 @@
 #include <initializer_list>
 #include <new>
 #include <type_traits>
-#if defined(_WIN32)
-#include <windows.h>
-#else
-#include <sys/mman.h>
-#endif
 #include "players_under_test.cpp"
 #define require(x) do { if (!(x)) { std::fprintf(stderr,"line %d\n",__LINE__); std::abort(); } } while(0)
 using namespace opxy;
@@ -30,6 +25,7 @@ namespace {
 u32 selected=6, writes=0;
 i32 values[8]={};
 alignas(8) char slot[0x1100];
+void* track_zero_player = slot;
 i32 centre(u32 choice, u32 choices) { const u32 w=0x7fffffffu/choices; return static_cast<i32>(choice*w+w/2); }
 u32 selected_type() { return selected; }
 // player_controls reads the track at object+4, which the 64-bit host vtable overlaps.
@@ -104,6 +100,7 @@ void stock_encoder_4() {
 // on encoder 4 is Maestro's above.
 void click(u32 k) { sdk_player_press(k); if(k==3) stock_encoder_4(); }
 const void* stock_address(u32 address) {
+    if (address == 0x84efc768) return &track_zero_player;
     if(address==0x8d57efb8) return reinterpret_cast<const void*>(&selected_type);
     if(address==0x8d5863d8) return reinterpret_cast<const void*>(&parameters);
     if(address==0x8d586474) return reinterpret_cast<const void*>(&set_parameter);
@@ -111,16 +108,6 @@ const void* stock_address(u32 address) {
     require(address==0x8d586538); return reinterpret_cast<const void*>(&edit_continuous);
 }
 int main() {
-    // The stock table of each track's player object, at its OS 1.2.1 address.
-    const __UINTPTR_TYPE__ page=0x84ef0000;  // 64 KiB aligned for VirtualAlloc
-#if defined(_WIN32)
-    void* table=VirtualAlloc(reinterpret_cast<void*>(page),0x10000,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE);
-#else
-    void* table=mmap(reinterpret_cast<void*>(page),0x10000,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0);
-    if(table==MAP_FAILED) table=nullptr;
-#endif
-    if(table!=reinterpret_cast<void*>(page)) { std::puts("SKIP: the player table address is not mappable here"); return 77; }
-    *reinterpret_cast<void**>(page+0xc768)=slot;
     const volatile platform::PlayerInput* in=platform::player_input(slot);
 
     // Built: State zeroed, the shift row at its defaults, counters zero.
