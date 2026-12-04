@@ -11,7 +11,7 @@ struct Sender {
     bool released;
 };
 bool press(State& s, const player::Controls&, u32 note, u32 velocity, player::Plan& plan) {
-    if (note == 59) return false;
+    if (note == 59 || note == 110) return false;
     ++s.attacks;
     s.velocity = velocity;
     plan.count = 1;
@@ -28,7 +28,7 @@ bool send_press(Sender& s, Routes& routes, const player::Controls&, u32 note, u3
     s.pitch = note - 20;
     s.velocity = velocity;
     s.delay = player::steps_per_quarter / 4;
-    return true;
+    return note != 110; // Also offer this key to the local receiver.
 }
 template<class Routes> bool send_release(Sender& s, Routes& routes, u32 note) {
     if (note < 80) return false;

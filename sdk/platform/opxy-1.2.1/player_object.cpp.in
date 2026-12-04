@@ -122,7 +122,10 @@ static u32 press(void* object, u32 note, u32, u32, u32 velocity) {
         refresh_clock(object);
         return 1;
     }
-    return slots.gates.local_on(slots, routes.track(), note, velocity);
+    if (slots.gates.local_on(slots, routes.track(), note, velocity)) return 1;
+    // The sender can schedule a delayed handoff even if the local note passes through.
+    refresh_clock(object);
+    return 0;
 #else
     return receive_press(object, note, velocity);
 #endif

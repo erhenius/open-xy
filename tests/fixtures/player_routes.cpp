@@ -80,6 +80,10 @@ int main() {
     require(receiver.sounding && state.velocity == 83);
     advance(6); require(receiver.sounding);
     advance(1); require(!receiver.sounding && !tracks[0].clock);
+    // A scheduled send still runs when ordinary input passes through to the instrument.
+    require(!key(0,110,96) && tracks[0].clock && !tracks[0].sounding);
+    advance(60); require(receiver.sounding && state.velocity == 96);
+    off(&tracks[0],110); require(!receiver.sounding && !tracks[0].clock);
     // Shared local and remote root, in both release orders.
     for (unsigned first = 0; first < 2; ++first) {
         require(key(2,60,55) && key(0,80,61)); advance(60);
