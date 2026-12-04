@@ -1986,7 +1986,7 @@ names the stock file and asks for a rename. An extension's artwork file in
 | Field | Contract |
 | --- | --- |
 | `schema` | 1 |
-| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.37 and builds 1.0 to 1.37 machines. From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
+| `sdk` | The SDK version the machine targets, `"<major>.<minor>"`. This SDK is 1.38 and builds 1.0 to 1.38 machines. From 1.19, a synth whose voice pool exceeds 128 KiB keeps its voices on the [heap](#memory-and-limits) |
 | `kind` | `synth`, `drum`, `sample`, `effect` or `player` |
 | `description` | Plain text of at most 160 characters, shown by the builder and preview |
 | `title` | Optional (SDK 1.32): the machine's name in the builder, 1 to 40 printable characters with no surrounding spaces, where it should differ from the name the OP-XY shows (`definition.json` `name`). The builder lists and searches it, and its details name what the OP-XY shows. Without it the builder shows `name` |
@@ -2222,6 +2222,41 @@ usual updates on each stock player step, even with no sounding chord. Clear
 the pending state when the work finishes, and in a custom reset. The SDK
 retires the silent clock record on reset and all-notes-off. The clock occupies
 no sounding voice and all eight root slots remain available to notes.
+
+A player targeting SDK 1.38 can include `<opxy/player_routes.hpp>` in
+`player.cpp` to send gated notes to other instrument tracks running the same
+player. Define a zero-initialized `Sender` beside `State`. Together they must
+fit in the usual player state area. Implement these callbacks in the player's
+namespace (the `Routes` parameter is a template type):
+
+```cpp
+template<class Routes>
+bool send_press(Sender&, Routes&, const opxy::player::Controls&, opxy::u32 note, opxy::u32 velocity);
+template<class Routes> bool send_release(Sender&, Routes&, opxy::u32 note);
+bool send_pending(const Sender&);
+template<class Routes> void send_step(Sender&, Routes&);
+```
+
+A physical or sequenced key goes to the send callback first. Return true to
+take it, or false to play the ordinary receiver on this track. Remember which
+path took each key so its release follows the same path. For a delayed send,
+save `routes.destination(track)` at scheduling time (track 0–7). When due,
+call `routes.open(destination, pitch, velocity)` and keep the returned
+`opxy::player::Gate` in the sender. A nonzero serial means the destination
+accepted it. Close it once with `routes.close(gate)`. Hold time and velocity
+belong to the originating phrase. Return true from `send_pending` while a
+deadline needs steps. The adapter supplies the silent clock and clears the
+sender on reset or all-notes-off.
+
+A receiver gets ordinary `press` and `release` events and can run its own
+phrase and clock. Its input cannot enter another send callback. A second send
+to the same pitch joins its gate. Pass true as a fourth argument to `open`
+to re-attack at a new velocity. The last owner releases the note, including
+when a local key also holds it. Each sender can own 32 gates. A self-send, a
+missing or replaced destination, a declined attack or a full queue returns a
+zero gate. Resetting a receiver also invalidates its queued destinations.
+Keep route handles out of saved project data. They belong to the current
+player instances.
 
 For live changes to held chords, optionally implement
 `bool update(State&, const Controls&, Update&)`. After a taken press or any

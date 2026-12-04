@@ -28,7 +28,47 @@ def vtable():
     return [entry.strip() for entry in body.split(',') if entry.strip()]
 
 
+def probe_player(root, sdk, identity='probeplayer'):
+    (root / 'machine.json').write_text(json.dumps(dict(schema=1, sdk=sdk, kind='player',
+                                                           description='Player contract fixture.')))
+    definition = dict(schema=1, id=identity, name='Player', resources={}, presets={},
+                      parameters=[dict(id='p'+str(i), label='P'+str(i), default=0,
+                                       mapping=dict(kind='linear', minimum=0, maximum=1), display='percent')
+                                  for i in range(4)])
+    (root / 'definition.json').write_text(json.dumps(definition))
+    return assign_numbers([machine_at(root)])[0][0]
+
+
+def route_adapter(root, identity='probeplayer'):
+    source = (ROOT / 'tests/fixtures/player_routes_machine.cpp').read_text(encoding='utf-8')
+    (root / 'player.cpp').write_text(source.replace('namespace probeplayer', 'namespace ' + identity), encoding='utf-8')
+    machine = probe_player(root, '1.38', identity)
+    return adapters.generate_player_object(root, replace(machine, display='stock'))
+
+
 class PlayerNativeLink(unittest.TestCase):
+    @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
+    def test_routing_adapters_link_with_player_service_for_blackfin(self):
+        compiler = blackfin_compiler()
+        assembler = compiler.with_name('bfin-elf-as' + compiler.suffix)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            objects = []
+            for name in ('first', 'second', 'players'):
+                obj = root / (name + '.o')
+                source = Path('sdk/platform/opxy-1.2.1/players.cpp')
+                if name != 'players':
+                    machine = root / name
+                    machine.mkdir()
+                    source = route_adapter(machine, name)
+                native.compile_cxx(compiler, assembler, source, obj, native.includes())
+                obj.write_bytes(native.normalize_object(obj.read_bytes()))
+                objects.append(str(obj))
+            linker = compiler.with_name('bfin-elf-ld' + compiler.suffix)
+            result = subprocess.run([str(linker), '-r', *objects, '-o', str(root / 'routing.o')],
+                                    capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     @unittest.skipUnless(blackfin_compiler(), 'No Blackfin compiler in local/toolchain (set OPXY_TEST_COMPILER)')
     def test_handoff_fixture_compiles_for_blackfin(self):
         compiler = blackfin_compiler()
@@ -66,14 +106,7 @@ class PlayerContracts(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
-        (self.root / 'machine.json').write_text(json.dumps(dict(schema=1, sdk='1.8', kind='player',
-                                                               description='Player contract fixture.')))
-        definition = dict(schema=1, id='probeplayer', name='Player', resources={}, presets={},
-                          parameters=[dict(id='p'+str(i), label='P'+str(i), default=0,
-                                           mapping=dict(kind='linear', minimum=0, maximum=1), display='percent')
-                                      for i in range(4)])
-        (self.root / 'definition.json').write_text(json.dumps(definition))
-        self.machine = assign_numbers([machine_at(self.root)])[0][0]
+        self.machine = probe_player(self.root, '1.8')
 
     def test_player_requires_its_own_sdk_revision(self):
         path = self.root / 'machine.json'
@@ -276,6 +309,11 @@ void clock_step(State& s) { --s.remaining; ++s.ticks; }
         # An older machine may already use those names for its own functions.
         adapters.generate_player_object(self.root, replace(self.machine, display='stock'))
         self.compile_adapter('player_clock.cpp', '-DLEGACY_CLOCK_TEST')
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler')
+    def test_shared_gates_through_live_player_methods(self):
+        route_adapter(self.root)
+        self.compile_adapter('player_routes.cpp')
 
     def compile_adapter(self, fixture, *defines):
         (self.root / 'stock.hpp').write_text('''#include <opxy/types.hpp>
@@ -490,7 +528,7 @@ class PlayerShiftRow(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             generated = adapters.generate_player_object(folder, m).read_text(encoding='utf-8')
         values = dict(PREFIX=m.prefix, NAMESPACE='probeplayer', NAME=m.native_name,
-                      STEPS='0, 0, 0, 0, 1, 1, 1, 1', PAGED='false', CLICKS='false', CLOCK_SDK='0',
+                      STEPS='0, 0, 0, 0, 1, 1, 1, 1', PAGED='false', CLICKS='false', CLOCK_SDK='0', ROUTES_SDK='0',
                       PAGE=f'{m.prefix}_page_id', PAGE_READY=f'{m.prefix}_screen_ready')
         for key, value in values.items():
             before = before.replace('@' + key + '@', value)

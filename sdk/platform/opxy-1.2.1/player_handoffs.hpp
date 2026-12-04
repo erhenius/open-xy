@@ -14,7 +14,7 @@ struct PlayerHandoff {
 
 enum class HandoffAttack { join, retrigger };
 
-class PlayerHandoffs {
+template<class Group> class PlayerHandoffTable {
     static constexpr unsigned tracks = 8, slots = 32;
     struct Gate {
         u32 serial;
@@ -121,4 +121,5 @@ public:
     }
 
 };
+using PlayerHandoffs = PlayerHandoffTable<void>;
 }}

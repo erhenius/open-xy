@@ -6,6 +6,12 @@
 #include "player.cpp"
 #include "players.hpp"
 #include "stock.hpp"
+#ifdef OPXY_PLAYER_ROUTES
+#if !@ROUTES_SDK@
+#error "Player routes require SDK 1.38"
+#endif
+#include "player_route_adapter.hpp"
+#endif
 extern "C" {
 const opxy::platform::Player* @PREFIX@_player() __asm__("@PREFIX@_player");
 // The stock type: an absolute symbol the linker supplies.
@@ -38,6 +44,25 @@ template<class S> auto step_clock(S& s, int)
 #endif
 template<class S> void sync_clock(void*, const S&, bool, long) {}
 template<class S> void step_clock(S&, long) {}
+#ifdef OPXY_PLAYER_ROUTES
+using Sender = @NAMESPACE@::Sender;
+struct RouteState { State receiver; Sender sender; };
+static_assert(sizeof(RouteState) <= opxy::player::state_bytes &&
+              alignof(RouteState) <= opxy::player::state_alignment, "Player routing state exceeds SDK area");
+Sender& sender(void* object) {
+    return static_cast<RouteState*>(opxy::platform::player_state(object))->sender;
+}
+template<class S> auto receiver_pending(const S& s, int) -> decltype(clock_pending(s)) { return clock_pending(s); }
+template<class S> bool receiver_pending(const S&, long) { return false; }
+#endif
+void refresh_clock(void* object) {
+#ifdef OPXY_PLAYER_ROUTES
+    opxy::platform::player_clock_pending(object, @NAMESPACE@::send_pending(sender(object)) ||
+                                        receiver_pending(state(object), 0));
+#else
+    sync_clock(object, state(object), true, 0);
+#endif
+}
 void apply_updates(void* object) {
     const auto controls = opxy::platform::player_controls(object);
     opxy::player::Update change;
@@ -55,38 +80,96 @@ static u32 type(void*) { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE
 static u32 routing_mode(void*) { return 0; }
 // +0x14: note-on (object, note, 0, flag, velocity) from the sequencer, live
 // or played back. Returning 1 takes the note; 0 lets the instrument play it.
-static u32 press(void* object, u32 note, u32, u32, u32 velocity) {
+static u32 receive_press(void* object, u32 note, u32 velocity) {
     opxy::player::Plan plan;
     if (!@NAMESPACE@::press(state(object), opxy::platform::player_controls(object), note, velocity, plan)) return 0;
     opxy::platform::play_plan(object, note, plan);
     apply_updates(object);
-    sync_clock(object, state(object), true, 0);
+    refresh_clock(object);
     return 1;
 }
-// +0x18: note-off (object, note). Stock Maestro releases the chord whose root it is.
-static void release(void* object, u32 note) {
+static void receive_release(void* object, u32 note) {
     if (!@NAMESPACE@::release(state(object), note))
         opxy::platform::stock<void(void*, u32)>(opxy::platform::kMaestroRelease)(object, note);
     apply_updates(object);
-    sync_clock(object, state(object), true, 0);
+    refresh_clock(object);
+}
+}
+#ifdef OPXY_PLAYER_ROUTES
+namespace {
+struct Endpoints {
+    static const void* const* table() { return @PREFIX@_player_vtable; }
+    static bool press(void* object, u32 note, u32 velocity) { return receive_press(object, note, velocity); }
+    static void release(void* object, u32 note) { receive_release(object, note); }
+};
+opxy::platform::ReceiverSlots<Endpoints> slots;
+using Routes = opxy::platform::PlayerRoutes<Endpoints>;
+void retire(void* object) {
+    slots.sync(object);
+    __builtin_memset(&sender(object), 0, sizeof(Sender));
+    opxy::platform::player_clock_pending(object, false);
+}
+}
+#endif
+extern "C" {
+static u32 press(void* object, u32 note, u32, u32, u32 velocity) {
+#ifdef OPXY_PLAYER_ROUTES
+    slots.sync();
+    Routes routes = {slots, opxy::platform::player_track(object)};
+    if (!routes.owns(object) ||
+        note > 127 || !velocity || velocity > 127) return 0;
+    if (@NAMESPACE@::send_press(sender(object), routes, opxy::platform::player_controls(object), note, velocity)) {
+        refresh_clock(object);
+        return 1;
+    }
+    return slots.gates.local_on(slots, routes.track(), note, velocity);
+#else
+    return receive_press(object, note, velocity);
+#endif
+}
+static void release(void* object, u32 note) {
+#ifdef OPXY_PLAYER_ROUTES
+    slots.sync();
+    Routes routes = {slots, opxy::platform::player_track(object)};
+    if (!routes.owns(object) || note > 127) return;
+    if (!@NAMESPACE@::send_release(sender(object), routes, note))
+        slots.gates.local_off(slots, routes.track(), note);
+    refresh_clock(object);
+#else
+    receive_release(object, note);
+#endif
 }
 static void reset_player(void* object) {
+#ifdef OPXY_PLAYER_ROUTES
+    retire(object);
+#else
     sync_clock(object, state(object), false, 0);
+#endif
     opxy::platform::stock<void(void*)>(opxy::platform::kMaestroReset)(object);
     clear_state(state(object), 0);
 }
 static void all_off(void* object) {
+#ifdef OPXY_PLAYER_ROUTES
+    retire(object);
+#else
     sync_clock(object, state(object), false, 0);
+#endif
     opxy::platform::stock<void(void*)>(opxy::platform::kMaestroAllOff)(object);
     clear_state(state(object), 0);
 }
 // Run control-driven edits on the same role as note input and stock stepping,
 // before sounding the next tones. The GUI never edits chord records or State.
 static void step_player(void* object) {
+#ifdef OPXY_PLAYER_ROUTES
+    slots.sync();
+    Routes routes = {slots, opxy::platform::player_track(object)};
+    if (routes.owns(object) && @NAMESPACE@::send_pending(sender(object)))
+        @NAMESPACE@::send_step(sender(object), routes);
+#endif
     step_clock(state(object), 0);
     apply_updates(object);
     opxy::platform::stock<void(void*)>(opxy::platform::kMaestroStep)(object);
-    sync_clock(object, state(object), true, 0);
+    refresh_clock(object);
 }
 // Stock Maestro's method table with type, mode, note-on and note-off replaced.
 const void* const @PREFIX@_player_vtable[16] = {

@@ -64,6 +64,7 @@ static_assert(kInputOffset + sizeof(PlayerInput) <= 0x10000, "Player input excee
 // Published by the GUI once per compositor frame (sdk_player_substitute):
 // whether Shift is held, and the page stock selected.
 volatile u32 shift_published, page_selected;
+u32 construction_serial;
 
 char* bytes(void* object) { return static_cast<char*>(object); }
 
@@ -129,6 +130,19 @@ bool equal(const StockString* string, const char* name) {
 }
 }
 
+u32 player_track(void* object) { return *reinterpret_cast<const u32*>(bytes(object) + 4); }
+bool player_root_available(void* object, u32 root) {
+    const u32 held = *reinterpret_cast<const volatile u32*>(bytes(object) + kHeld);
+    if (held > kMaxHeld) return false;
+    const auto* records = reinterpret_cast<const ChordRecord*>(bytes(object) + kRecords);
+    bool available = held < kMaxHeld;
+    for (u32 i = 0; i < held; ++i) {
+        if (records[i].count > opxy::player::max_tones) return false;
+        if (!records[i].count || records[i].root == root) available = true;
+    }
+    return available;
+}
+
 void* player_state(void* object) { return bytes(object) + kStateOffset; }
 volatile PlayerInput* player_input(void* object) {
     return reinterpret_cast<volatile PlayerInput*>(bytes(object) + kInputOffset);
@@ -154,7 +168,7 @@ int register_player_page(const Record* record, const Screen* screen) {
 u32 player_row(u32 track) { return track < kTracks ? rows[track] : 0; }
 
 opxy::player::Controls player_controls(void* object) {
-    const u32 track = *reinterpret_cast<const u32*>(bytes(object) + 4);
+    const u32 track = player_track(object);
     const i32* words = stock<const i32*(u32)>(kParameters)(track);
     opxy::player::Controls controls;
     for (u32 i = 0; i < 8; ++i) controls.value[i] = words[i];
@@ -215,6 +229,8 @@ void* sdk_player_build(u32 track, u32 type, u32) {
             input->shift_turns[i] = 0;
         }
         for (u32 i = 0; i < 4; ++i) input->clicks[i] = 0;
+        if (++construction_serial == 0) ++construction_serial;
+        input->generation = construction_serial;
         *static_cast<const void* const**>(object) = p->vtable;
         if (track < kTracks) rows[track] = 0;
     }

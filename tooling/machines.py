@@ -117,7 +117,8 @@ MACHINE_TITLE_SDK = (1, 32)
 # numbers a site reserves for their machines (catalog/bundles.json, site_reserved). Machines build as before.
 # 1.37 lets a player request sequencer steps through silent intervals.
 PLAYER_CLOCK_SDK = (1, 37)
-SDK_VERSION = PLAYER_CLOCK_SDK
+PLAYER_ROUTES_SDK = (1, 38)
+SDK_VERSION = PLAYER_ROUTES_SDK
 # The stock samplers a sample engine forks (machine.json `base`), by their stock pages:
 # the keyboard sampler's and the drum sampler's, the profile's sample_pages.
 SAMPLE_BASES = {'sampler': 2, 'drumSampler': 7}
@@ -782,6 +783,9 @@ def machine_at(root, identity=None):
             not reads_track_instrument(root),
             "A note player reading its track's instrument (Controls.instrument) declares resources.trackInstrument "
             '(SDK %d.%d)' % TRACK_INSTRUMENT_SDK)
+    if reads_sample_overview(root, 'player_routes'):
+        require(kind == 'player', 'Only a note player includes opxy/player_routes.hpp')
+        require_sdk(version, PLAYER_ROUTES_SDK, 'Gated player routes')
     if reads_sample_overview(root, 'sample_kernel'):
         require_sdk(version, (1, 17), 'The sample kernel (opxy/sample_kernel.hpp)')
     # Only a firmware with a machine declaring it links the identity's device code.
