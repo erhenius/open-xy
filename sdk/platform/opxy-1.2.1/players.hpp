@@ -19,6 +19,7 @@ struct PlayerInput {
     i32 shift_value[8];
     i32 shift_turns[8];
     u8 clicks[4];
+    u32 generation;           // nonzero factory stamp, published before the method table
 };
 // A linked player. In a browser kit an unselected player's lookup resolves to
 // a function returning null.
@@ -42,6 +43,8 @@ struct PlayerEntry {
 
 // The SDK state area inside a stock player slot, zeroed when the player is created.
 void* player_state(void* object);
+u32 player_track(void* object);
+bool player_root_available(void* object, u32 root);
 // The GUI-written input area after it, set to the shift row's defaults then.
 volatile PlayerInput* player_input(void* object);
 // The track's player object when it has this method table, else null.
