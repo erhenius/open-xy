@@ -35,6 +35,8 @@ build checks cannot guarantee recovery from a faulty image. Browser previews
 work on any OS; firmware builds need Windows x86_64, Apple-silicon macOS or
 Linux x86_64.
 
+**SDK compatibility.** The default `staging` branch of this fork declares SDK API 1.16 at [this revision](https://github.com/erhenius/open-xy/blob/a07b08f/tooling/machines.py). The Open-XY 0.0.8 collection for OS 1.2.1 uses API 1.42 with collection-specific integration. [Upstream staging declared API 1.43](https://github.com/etcetc000/open-xy/blob/1059d7ae510f6615bb988b99433f5817a9c36d83/tooling/machines.py) at the revision checked on 10 December 2026. [Collection build and verification](https://github.com/erhenius/OP-XY-Mic-Trigger/blob/c6eddfa88a5ca1095d13f3c20a773ff55aa68e36/docs/BUILDING.md#sdk-142-collection-build)
+
 ## Try an example
 
 Commands say `python`; on macOS use `python3`. Requires Python 3.11+,
