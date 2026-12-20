@@ -8,10 +8,30 @@ namespace opxy::platform {
 /// A zero page declines substitution. A registered provider still gets a decision.
 struct InstrumentOffer {
     core::Optional<hardware::InstrumentTrack> track; ///< Empty outside an instrument.
+#ifdef OPXY_INSTRUMENT_INPUT
+    bool hideTrackMenu{}; ///< Omit only the menu layer if this offer wins.
+#endif
     u32 page{}; ///< Registered destination page, never supplied by machine code.
     track_control::InstrumentScreen::Selected selected{}; ///< GUI decision callback.
 };
+#ifdef OPXY_INSTRUMENT_INPUT
+/// Held track menu layer on the current profile.
+constexpr u32 kTrackMenuPage = 74;
+
+/// Dispatch installed by the controller service. Remains empty in a subset without that service.
+struct PanelDispatch {
+    /// Physical key, pressed, paired edges only. True consumes the event.
+    bool (*key)(u32, bool, bool){};
+    /// Track, stock index, native event and physical-index flag. True consumes the movement.
+    bool (*turn)(u32, u32, const i32*, bool){};
+};
+#endif
 } // namespace opxy::platform
+
+#ifdef OPXY_INSTRUMENT_INPUT
+/// Optional GUI dispatch, shared by the existing key and encoder handlers.
+extern "C" opxy::platform::PanelDispatch sdk_instrument_input __asm__("sdk_instrument_input");
+#endif
 
 /// Installed only while a unique AUX controller renews its display request.
 extern "C" void (*sdk_instrument_screen)(opxy::u32, opxy::platform::InstrumentOffer&) __asm__(

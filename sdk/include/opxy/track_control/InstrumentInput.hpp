@@ -1,0 +1,56 @@
+/// @file
+/// @brief Experimental GUI input for the selected instrument display.
+#pragma once
+
+#include <opxy/core/Span.hpp>
+#include <opxy/hardware/Track.hpp>
+
+namespace opxy {
+inline namespace v2 {
+namespace track_control {
+/// One physical edge or movement. The host samples modifiers at dispatch.
+struct PanelEvent {
+    /// Releases belong to the controller that claimed the corresponding press.
+    enum class Kind : u8 {
+        Press,   ///< First down edge, excluding repeats.
+        Release, ///< Matching up edge.
+        Turn,    ///< Signed movement, including motion between detents.
+    };
+
+    Kind kind{};                                                     ///< Physical action.
+    hardware::InstrumentTrack track{hardware::InstrumentId::Track1}; ///< Instrument at dispatch.
+    hardware::Module module{hardware::Module::M1};                   ///< M1, M2 or M3.
+    hardware::Key key{hardware::Key::None};      ///< M1 to M4 or encoder button. None for turns.
+    core::Optional<hardware::Encoder> encoder{}; ///< Physical encoder on turns and clicks.
+    i32 movement{};    ///< Signed continuous displacement in native units, zero for keys.
+    i32 detents{};     ///< Signed whole steps, zero between steps and on keys.
+    u8 heldTracks{};   ///< Bit zero is track 1.
+    u8 heldEncoders{}; ///< K1 to K4 in the low four bits, after this edge.
+    bool shift{};      ///< Shift was down at dispatch.
+    bool tempo{};      ///< Tempo was down at dispatch.
+    bool instrument{}; ///< Instrument was down at dispatch.
+};
+
+/// Fixed upper bound on the ordered batch delivered per GUI tick.
+constexpr u32 kPanelCapacity = 16;
+
+/// GUI callbacks for a winning display. All callbacks must be bounded and allocation-free.
+struct InstrumentInput {
+    /// Inspect a new press or turn. Return true to consume it. Keep this predicate free of side
+    /// effects.
+    using Claim = bool (*)(const PanelEvent&);
+    /// Process one nonempty ordered batch after renewal. The span expires on return.
+    using Receive = void (*)(core::Span<const PanelEvent>);
+    /// Drop any ongoing gesture on overflow or loss of the current selection.
+    using Cancel = void (*)();
+    /// Return true to omit the held track menu's drawing while the display wins.
+    using HideMenu = bool (*)();
+
+    Claim claim{};            ///< Required predicate. A paired release needs no second decision.
+    Receive receive{};        ///< Required batch callback.
+    Cancel cancel{};          ///< Required reset callback. Never commit a partial gesture here.
+    HideMenu hideTrackMenu{}; ///< Optional paint decision. Menu actions still go to stock.
+};
+} // namespace track_control
+} // namespace v2
+} // namespace opxy

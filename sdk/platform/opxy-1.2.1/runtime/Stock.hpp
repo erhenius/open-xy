@@ -154,6 +154,10 @@ inline u32 set_parameter(u32 project, u32 track, u32 index, i32 value) {
 inline u32 selected_track() { return stock<u32()>(0x8d4d6f14)(); }
 /// Stock instrument controller at the top of the GUI stack.
 const u32 kInstrumentController = 0x8400dff8;
+/// Vtable of the auxiliary-track controller, including the send FX page.
+const u32 kAuxControllerVtable = 0x0803fb6c;
+/// Vtable of the controller showing the track's note-player page.
+const u32 kPlayerController = 0x8400d320;
 /// Selected module on an instrument, zero for M1 through three for M4.
 const u32 kInstrumentPage = 0x080238bc;
 /// @return The current foreground controller's vtable on the GUI thread.

@@ -6,6 +6,9 @@
 #include "../../common/extension/ExtensionControls.hpp"
 #include "NoteContainer.hpp"
 #include "Stock.hpp"
+#ifdef OPXY_INSTRUMENT_INPUT
+#include "InstrumentOffer.hpp"
+#endif
 #include "SynthControls.hpp"
 
 extern "C" {
@@ -272,6 +275,10 @@ ControlRouter control_router;
 /// @brief Handle forward control during permission-checked extension events.
 /// @param event Incoming event borrowed until return.
 void forward_control(const u32* event) {
+#ifdef OPXY_INSTRUMENT_INPUT
+    // The existing chord router gets first refusal on every new press.
+    if (sdk_instrument_input.key && sdk_instrument_input.key(event[0], event[1] != 0, false)) return;
+#endif
     extensions_sync();
     extensions::Control control = {event[0], event[1] != 0, false, unmodified(event[0]), 0};
     const bool was_held = extension_record_held();
@@ -305,6 +312,9 @@ bool normal_controls() {
 }
 /// @brief Dispatch queued input to extensions in collection order.
 void sdk_extensions_key(const u32* event) {
+#ifdef OPXY_INSTRUMENT_INPUT
+    if (sdk_instrument_input.key && sdk_instrument_input.key(event[0], event[1] != 0, true)) return;
+#endif
     const ControlRouter::Host host = {extensions_modifier, extensions_chord, forward_control, claimed_control};
     control_router.route(event, byte(kInputEnabled) != 0, unmodified(event[0]), normal_controls(), host);
 }

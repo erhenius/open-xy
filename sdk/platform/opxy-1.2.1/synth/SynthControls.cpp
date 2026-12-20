@@ -11,6 +11,9 @@
 #include "SynthShift.hpp"
 #include <opxy/synth_shift.hpp>
 #include "Stock.hpp"
+#ifdef OPXY_INSTRUMENT_INPUT
+#include "InstrumentOffer.hpp"
+#endif
 #include "DrumMachines.hpp"
 #include "DrumStorage.hpp"
 #include "DrumLocks.hpp"
@@ -57,11 +60,6 @@ using opxy::u8;
 using opxy::platform::SynthControls;
 using namespace opxy::platform;
 
-/// The auxiliary-track controller, which shows a send track's FX page: its vtable, laid out as the
-///     instrument controller's (its turn handler at entry 6).
-const u32 kAuxController = 0x0803fb6c;
-/// The player controller, which shows a track's note-player page: its vtable.
-const u32 kPlayerController = 0x8400d320;
 /// Send tracks 14 and 15.
 const u32 kSendTracks = 14;
 /// Total track slots in the active profile.
@@ -469,7 +467,7 @@ void sdk_synth_press(u32 encoder) {
 #if OPXY_CONTROL_INTERACTION
         capture_interaction(kProject, byte(kSelectedTrack), m->engine(), encoder, t->slots[encoder]);
 #endif
-    } else if (controller == kAuxController && sdk_aux_owns_page && sdk_aux_owns_page(byte(kSelectedTrack)) &&
+    } else if (controller == kAuxControllerVtable && sdk_aux_owns_page && sdk_aux_owns_page(byte(kSelectedTrack)) &&
                (m = machine(byte(kSelectedTrack), t))) {
         // The page of a machine holding an aux track, as on an instrument track.
         for (u32 i = 0; i < opxy::page_controls; ++i) {
@@ -477,7 +475,7 @@ void sdk_synth_press(u32 encoder) {
             const u32 next = m->next[t->slots[i]];
             if (next < opxy::parameter_slots) t->slots[i] = static_cast<u8>(next);
         }
-    } else if (controller == kAuxController && (m = send_effect(selected_track(), t))) {
+    } else if (controller == kAuxControllerVtable && (m = send_effect(selected_track(), t))) {
         // An owned effect's send page: the click selects the position's next
         // parameter, or every position's on a paged effect.
         for (u32 i = 0; i < opxy::page_controls; ++i) {
@@ -583,6 +581,10 @@ u32 sdk_param_steps(u32 track, u32 index, u32* scale) {
 /// @param event Incoming event borrowed until return.
 /// @return Whether the gesture was handled by this path.
 u32 sdk_synth_turn(u32 project, u32 track, u32 index, u32 event) {
+#ifdef OPXY_INSTRUMENT_INPUT
+    if (event && sdk_instrument_input.turn &&
+        sdk_instrument_input.turn(track, index, at<const opxy::i32>(event), false)) return 1;
+#endif
     Track* t;
     // The instrument controller maps Shift's engine-page row to slots 4..7.
     // Reinterpret it as fine editing of the same visible position, including

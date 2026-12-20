@@ -89,6 +89,8 @@ def sdk_unit_defines(profile, machines):
     defines = (KIT_CONTROLS_DEFINE,) if kit else ()
     if any('instrumentScreen' in getattr(m, 'experimental', ()) for m in machines):
         defines += ('-DOPXY_INSTRUMENT_SCREEN=1',)
+    if any('instrumentInput' in getattr(m, 'experimental', ()) for m in machines):
+        defines += ('-DOPXY_INSTRUMENT_INPUT=1',)
     return (defines + sdk_defines(machines) + ((MASTER_SHARED_DEFINE,) if master_shared(machines) else ()) +
             ((HOT_CODE_DEFINE,) if hot_code_offered(machines, profile) else ()))
 

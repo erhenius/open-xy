@@ -60,7 +60,10 @@ def service_users(machines):
     return (users + (['checkpoint'] if checkpoint else []) +
             (['checkpointControl'] if checkpoint and control else []) + ['trackControl' for m in machines if track_control(m)] +
             ['auxTrack' for m in machines if track_control(m) and track_control(m).get('aux')] +
-            ['controlNotes' for m in machines if track_control(m).get('inputNotes')] +
+            # This profile's controlNotes service group links both queued keys and extensions.
+            # Only the trackControl.inputNotes resource enables a controller's note delivery.
+            ['controlNotes' for m in machines if track_control(m).get('inputNotes')
+             or 'instrumentInput' in getattr(m, 'experimental', ())] +
             ['hidePages' for m in machines if 'hidePages' in m.definition] +
             ['padMix' for m in machines if pad_mix(m)] +
             (['motion'] if any(e.motion for e in extensions_of(machines)) else []) +

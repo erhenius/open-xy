@@ -236,3 +236,68 @@ The host reports a decision before drawing, including false on ineligible
 frames. On withdrawal, replacement, mute or project reset the previous
 provider receives an empty track and false. A display offer leaves input,
 stock menu actions, note routing and stored values alone.
+
+### Instrument panel ownership
+
+An SDK 2 controller can request input together with its instrument screen.
+List both `"instrumentScreen"` and `"instrumentInput"` in the manifest's
+`experimental` array. The display-only overload still works in a mixed
+collection. A controller needs a new, successful frame decision before it
+can take any input. A player or a lower AUX slot can win that decision.
+
+For example, to take a shifted M1 press and the fourth encoder for a sweep,
+use a side-effect-free predicate. Keep the hold timer in the machine. Accept
+Shift during a valid track hold in your frame request so the held HUD stays up.
+
+```cpp
+using namespace opxy;
+using Event = track_control::PanelEvent;
+
+static bool wantsFrame(const track_control::InstrumentFrame& frame)
+{
+    return frame.heldTracks == (1u << (frame.track.number() - 1));
+}
+
+static bool claim(const Event& event)
+{
+    if (event.encoder) return event.encoder.value() == hardware::Encoder::White;
+    return event.module == hardware::Module::M1 && event.shift &&
+           event.key == hardware::Key::M1;
+}
+```
+
+Renew with
+`overlay.offerInstrumentScreen(wantsFrame, selected, {claim, receive, cancel, hideMenu})`.
+The last callback is optional. The others must remain callable until withdrawal.
+
+- The numbered track key and Shift stay with stock. The SDK observes the order
+  at the queued press. Track then Shift permits a held HUD. Shift then Track
+  keeps the stock menu for the whole hold, even if Shift comes up first.
+  A latched controller can also request a frame with no track held.
+- The extension chord router sees new presses first. The predicate can accept
+  M1–M4 and encoder buttons K1–K4, and individual turns. An accepted press
+  keeps its repeats and release. A repeated press produces no second event.
+  A release never needs a second claim, even when Shift has changed.
+- `receive(core::Span<const Event>)` runs after the GUI tick resolves all
+  renewals. It receives up to 16 events in arrival order. Process the span
+  before returning. Use the event's track, module, Shift, Tempo, held tracks
+  and held encoders. Bit 3 in `heldEncoders` means K4 was down. For a held
+  sweep, distinguish a turn from a plain click in the machine.
+- A turn carries signed native `movement` and signed `detents`. Movement
+  between detents is valid. Choose one value for an edit. Adding the two
+  would count the same gesture twice. The synth path decodes the position
+  from the active module and stock word. The sample path supplies the
+  physical position before remapping. The event describes the encoder.
+  It does not resolve an alternate M1 parameter.
+- `cancel()` clears the machine's pending gesture. Overflow discards the
+  entire undelivered batch. Losing the display, changing context, replacing
+  or muting the controller, and loading a project also invalidate pending
+  events. Consume late releases silently. A new owner starts empty.
+- `hideMenu()` may return true during a qualifying hold. Only a winning
+  display can omit the held track menu's paint layer. When that menu is
+  itself the selected source, substitution waits for the hide decision.
+  Stock still receives the numbered keys and all unclaimed actions.
+
+The real GUI adapters run against host doubles in `tests/test_track_control.py`.
+Before a device release, check the held menu and its actions, the physical
+encoder positions on each module, and a K4 sweep across a view change.

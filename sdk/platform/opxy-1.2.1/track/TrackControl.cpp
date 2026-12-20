@@ -72,6 +72,9 @@
 #include "TrackControl.hpp"
 #ifdef OPXY_INSTRUMENT_SCREEN
 #include "InstrumentOffer.hpp"
+#ifdef OPXY_INSTRUMENT_INPUT
+#include "InstrumentPanel.hpp"
+#endif
 #endif
 #include "Stock.hpp"
 #include "SynthControls.hpp"
@@ -327,7 +330,7 @@ struct ScreenProvider {
     opxy::track_control::InstrumentScreen hooks; ///< GUI callbacks retained until the next tick.
 };
 /// Provider visible to the compositor between ticks.
-ScreenProvider activeScreen;
+ScreenProvider activeScreen{};
 /// Scratch registration. Only the current control callback can submit an offer.
 opxy::track_control::InstrumentScreen* collectingScreen;
 
@@ -341,6 +344,42 @@ extern "C" void sdk_control_offer_screen(const opxy::track_control::InstrumentSc
 /// @param next Winner of the last tick, or an empty provider on withdrawal.
 void bindScreen(const ScreenProvider& next);
 
+#ifdef OPXY_INSTRUMENT_INPUT
+/// One queue for the compositor winner, independent of ordinary AUX turns.
+InstrumentPanel panel{};
+
+/// @return Whether the machine that earned the display is still available.
+bool currentProvider() {
+    return activeScreen.machine && activeScreen.hooks.input.claim && !word(kProjectLoading) &&
+           word(0x840a0524) && owner(activeScreen.host) == activeScreen.machine && !muted(activeScreen.host);
+}
+
+/// @param code Physical key code.
+/// @param pressed True for a press or repeat.
+/// @param pairedOnly True before chord dispatch, false on the normal forward path.
+/// @return Whether to consume this key.
+bool panelKey(u32 code, bool pressed, bool pairedOnly) {
+    if (code < 6 || code > 21) return false;
+    return panel.key(code, pressed, pairedOnly, currentProvider());
+}
+
+/// @param track Zero-based instrument.
+/// @param index Stock track word or physical position.
+/// @param values Native motion and detents.
+/// @param physical True on the sample-page path.
+/// @return Whether the controller claimed this movement.
+bool panelTurn(u32 track, u32 index, const i32* values, bool physical) {
+    return panel.turn(track, index, values, physical, currentProvider());
+}
+
+/// @param track Candidate instrument, empty off the instrument pages.
+/// @param shown True only if the compositor accepted the registered page.
+void decidePanel(opxy::core::Optional<opxy::hardware::InstrumentTrack> track, bool shown) {
+    panel.select(shown ? activeScreen.hooks.input : opxy::track_control::InstrumentInput{});
+    activeScreen.hooks.selected(track, shown);
+}
+#endif
+
 /// @brief Revalidate the AUX assignment at frame time, even between GUI ticks.
 /// @param selected Source page, or zero when outside the compositor table.
 /// @param offer Frame-local response. A zero page leaves the stock traversal intact.
@@ -352,10 +391,23 @@ void offerScreen(u32 selected, InstrumentOffer& offer) {
     }
     const u32 track = selected_track();
     offer.selected = activeScreen.hooks.selected;
+#ifdef OPXY_INSTRUMENT_INPUT
+    const auto& inputHooks = activeScreen.hooks.input;
+    if (inputHooks.claim) offer.selected = decidePanel;
+#endif
     if (track >= control::tracks) return;
     offer.track = opxy::hardware::InstrumentTrack::fromNumber(track + 1);
-    if (!selected || selected == activeScreen.machine->page_id() ||
-        top_controller_vtable() != kInstrumentController) return;
+    if (!selected || selected == activeScreen.machine->page_id()) return;
+    const auto* top = stock<const u32*()>(0x8c0944b0)();
+    if (!top) return;
+#ifdef OPXY_INSTRUMENT_INPUT
+    // Only the identified held-track menu can stand in for the instrument controller.
+    const bool menu = selected == kTrackMenuPage && inputHooks.claim;
+    if (!*top || *top == kPlayerController || *top == kAuxControllerVtable) return;
+    if (*top != kInstrumentController && !menu) return;
+#else
+    if (*top != kInstrumentController) return;
+#endif
     const u32 module = word(kInstrumentPage);
     if (module > 2) return;
     const auto key = stock<u32(u32)>(0x8d5b7d7c);
@@ -367,12 +419,31 @@ void offerScreen(u32 selected, InstrumentOffer& offer) {
     const opxy::track_control::InstrumentFrame frame{
         offer.track.value(), static_cast<opxy::hardware::Module>(module + 1), selected, held,
         shift_held(), key(static_cast<u32>(opxy::hardware::Key::Metronome)) != 0, key(instrumentKey) != 0};
-    if (activeScreen.hooks.request(frame)) offer.page = activeScreen.machine->page_id();
+#ifdef OPXY_INSTRUMENT_INPUT
+    if (inputHooks.claim && (!panel.eligible(frame) || (menu && !held))) return;
+#endif
+    if (!activeScreen.hooks.request(frame)) return;
+#ifdef OPXY_INSTRUMENT_INPUT
+    if (inputHooks.claim && held && inputHooks.hideTrackMenu) offer.hideTrackMenu = inputHooks.hideTrackMenu();
+    if (menu && !offer.hideTrackMenu) return;
+#endif
+    offer.page = activeScreen.machine->page_id();
 }
 
 void bindScreen(const ScreenProvider& next) {
+#ifdef OPXY_INSTRUMENT_INPUT
+    const auto& previous = activeScreen.hooks.input;
+    const auto& incoming = next.hooks.input;
+#endif
     if (activeScreen.machine == next.machine && activeScreen.host == next.host &&
+#ifdef OPXY_INSTRUMENT_INPUT
+        previous.claim == incoming.claim && previous.receive == incoming.receive &&
+        previous.cancel == incoming.cancel && previous.hideTrackMenu == incoming.hideTrackMenu &&
+#endif
         activeScreen.hooks.request == next.hooks.request && activeScreen.hooks.selected == next.hooks.selected) return;
+#ifdef OPXY_INSTRUMENT_INPUT
+    if (activeScreen.machine) panel.withdraw();
+#endif
     if (activeScreen.hooks.selected) activeScreen.hooks.selected({}, false);
     activeScreen = next;
     sdk_instrument_screen = next.machine ? offerScreen : nullptr;
@@ -693,6 +764,9 @@ extern "C" void sdk_param_edit_set(u32 project, u32 track, u32 index, i32 value)
 // must not dereference stock's project while deserialization is in progress.
 /// @brief Called by project load/new-project handling before another GUI tick.
 extern "C" void sdk_control_forget() {
+#ifdef OPXY_INSTRUMENT_INPUT
+    panel.withdraw();
+#endif
 #ifdef OPXY_INSTRUMENT_SCREEN
     bindScreen({});
 #endif
@@ -725,6 +799,9 @@ extern "C" void sdk_gui_tick() {
     // The turn hooks (SynthControls.cpp) reach this service through a pointer,
     // set here so it is set only where the service is linked.
     sdk_control_turn = sdk_control_turn_offer;
+#ifdef OPXY_INSTRUMENT_INPUT
+    sdk_instrument_input = {panelKey, panelTurn};
+#endif
     // The aux service still keeps a held track's mark while a project loads.
     if (sdk_aux.tick) sdk_aux.tick();
     if (word(kProjectLoading)) {
@@ -868,6 +945,10 @@ extern "C" void sdk_gui_tick() {
 
 #ifdef OPXY_INSTRUMENT_SCREEN
     bindScreen(nextScreen);
+#ifdef OPXY_INSTRUMENT_INPUT
+    // Resolve every AUX registration first. No pending turn may cross a handoff.
+    panel.deliver(currentProvider());
+#endif
 #endif
     // A lock plays as written: no overlay over a parameter it holds.
     u32 kept_wanted = 0;

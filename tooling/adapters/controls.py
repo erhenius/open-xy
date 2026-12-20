@@ -194,6 +194,8 @@ def generate_control(directory, m):
     copies = 1 if control.get('unique') else 16  # a copy per track, aux tracks included
     v2 = m.sdk[0] == 2
     offer = ', sdk_control_offer_screen' if v2 and 'instrumentScreen' in m.experimental else ''
+    if offer and 'instrumentInput' in m.experimental:
+        offer += ', true'
     source = render('track_control',
         PREPARE=f'    opxy::track_control::Overlay writes{{*overlay{offer}}};\n' if v2 else '',
         ARGUMENTS='opxy::track_control::Input{*input}, writes' if v2 else '*input, *overlay',

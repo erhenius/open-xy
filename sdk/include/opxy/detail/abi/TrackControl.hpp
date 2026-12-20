@@ -5,7 +5,7 @@
 #include <opxy/track_control/InstrumentScreen.hpp>
 
 /// @brief Submit the callback pair for the current GUI tick from an opted-in adapter.
-/// @param screen Borrowed for this call. The adapter retains only the two function pointers.
+/// @param screen Borrowed for this call. The adapter copies the callbacks.
 extern "C" void sdk_control_offer_screen(const opxy::track_control::InstrumentScreen& screen);
 
 /// @brief Count tracks currently hosting this control machine.

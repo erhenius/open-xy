@@ -60,6 +60,15 @@ int main()
     OPXY_REQUIRE(!enabled.offerInstrumentScreen(nullptr, selected));
     OPXY_REQUIRE(!enabled.offerInstrumentScreen(request, nullptr));
     OPXY_REQUIRE(enabled.offerInstrumentScreen(request, selected));
+    track_control::InstrumentInput handlers{[](const track_control::PanelEvent&) { return true; },
+                                            [](core::Span<const track_control::PanelEvent>) {}, []() {}};
+    OPXY_REQUIRE(!enabled.offerInstrumentScreen(request, selected, handlers));
+    track_control::Overlay interactive{writes, [](const track_control::InstrumentScreen& hooks) {
+        OPXY_REQUIRE(hooks.input.claim && hooks.input.receive && hooks.input.cancel);
+    }, true};
+    OPXY_REQUIRE(interactive.offerInstrumentScreen(request, selected, handlers));
+    handlers.cancel = nullptr;
+    OPXY_REQUIRE(!interactive.offerInstrumentScreen(request, selected, handlers));
     const hardware::InstrumentTrack target{hardware::InstrumentId::Track5};
     constexpr auto cutoff = hardware::TrackParameter::FilterCutoff;
     tick.values[4][16] = 123;

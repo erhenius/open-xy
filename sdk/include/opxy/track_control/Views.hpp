@@ -102,8 +102,10 @@ public:
     /// @brief Borrow the queue of edits for this control tick.
     /// @param raw Host record backing the borrowed view.
     /// @param offer Optional screen service supplied by an experimental v2 adapter.
-    explicit Overlay(detail::abi::TrackOverlay& raw, void (*offer)(const InstrumentScreen&) = nullptr)
-        : raw_(raw), offer_(offer)
+    /// @param inputEnabled True only in an adapter that opted into instrumentInput.
+    explicit Overlay(detail::abi::TrackOverlay& raw, void (*offer)(const InstrumentScreen&) = nullptr,
+                     bool inputEnabled = false)
+        : raw_(raw), offer_(offer), inputEnabled_(inputEnabled)
     {
     }
     /// @brief Queue an instrument word overlay for the current tick.
@@ -163,6 +165,22 @@ public:
         offer_({request, selected});
         return true;
     }
+    /// @brief Renew display and panel callbacks together for this GUI tick.
+    /// @param request Offer the registered display on an eligible frame.
+    /// @param selected Receive the final visibility decision.
+    /// @param input Claim individual controls after selection. Callbacks live until withdrawal.
+    /// @return False without both opt-ins or any required callback.
+    [[nodiscard]] bool offerInstrumentScreen(InstrumentScreen::Request request,
+                                             InstrumentScreen::Selected selected,
+                                             const InstrumentInput& input)
+    {
+        if (!inputEnabled_ || !offer_ || !request || !selected || !input.claim || !input.receive ||
+            !input.cancel) {
+            return false;
+        }
+        offer_({request, selected, input});
+        return true;
+    }
     /// @return The writable words shared with the controller display.
     core::Span<i32> display()
     {
@@ -174,6 +192,8 @@ private:
     detail::abi::TrackOverlay& raw_;
     /// GUI submission function for this adapter, null for ordinary controllers.
     void (*offer_)(const InstrumentScreen&);
+    /// Permission for the input overload, independent of other machines in this build.
+    bool inputEnabled_;
 };
 } // namespace track_control
 } // namespace v2

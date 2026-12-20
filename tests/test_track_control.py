@@ -107,6 +107,19 @@ class TrackControl(unittest.TestCase):
             machine = replace(machine, experimental=names)
             self.assertIn('sdk_control_offer_screen', binding())
             self.assertIn(flag, native.sdk_unit_defines(config(), [machine]))
+            input_flag = '-DOPXY_INSTRUMENT_INPUT=1'
+            self.assertNotIn(input_flag, native.sdk_unit_defines(config(), [machine]))
+            self.assertNotIn('sdk_control_offer_screen, true', binding())
+            with self.assertRaisesRegex(ValueError, 'requires instrumentScreen'):
+                machine_features({'experimental': ['instrumentInput']}, machine.sdk, machine.definition, False)
+            manifest['experimental'].append('instrumentInput')
+            names = machine_features(manifest, machine.sdk, machine.definition, False)
+            machine = replace(machine, experimental=names)
+            self.assertIn('sdk_control_offer_screen, true', binding())
+            self.assertIn(input_flag, native.sdk_unit_defines(config(), [machine]))
+            services = native.active_services(config(), native.service_users([machine]))
+            self.assertTrue({'control_keys', 'control', 'extensions'} <= set(services))
+            self.assertIn('extension_stock', {step for _name, _m, step in native.plan([machine])})
 
     def test_only_the_machines_record_names_its_track_control_callbacks(self):
         synth = copy.deepcopy(fixture('probesynth'))
@@ -330,9 +343,17 @@ class TrackControl(unittest.TestCase):
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_real_platform_adapter_overlays_and_restores(self):
+        self.run_gui_tick([])
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_instrument_panel_ownership(self):
+        self.run_gui_tick(['-DOPXY_INSTRUMENT_INPUT=1'])
+
+    def run_gui_tick(self, flags):
         platform = ROOT / 'sdk/platform/opxy-1.2.1'
         with tempfile.TemporaryDirectory(prefix='track-control-') as directory:
             folder = Path(directory)
+            copy_unit(folder, 'InstrumentPanel.hpp')
             # Substitute only the stock-address boundary, as other SDK fixtures do.
             stock = (platform / platform_files.relative('Stock.hpp')).read_text(encoding='utf-8')
             stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
@@ -347,7 +368,7 @@ class TrackControl(unittest.TestCase):
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
             result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
                 '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
-                '-DOPXY_INSTRUMENT_SCREEN=1', str(ROOT / 'tests/fixtures/track_control.cpp'),
+                '-DOPXY_INSTRUMENT_SCREEN=1', *flags, str(ROOT / 'tests/fixtures/track_control.cpp'),
                 str(folder / 'screen_order.cpp'), '-o', str(binary)],
                 capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
