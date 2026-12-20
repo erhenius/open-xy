@@ -8,6 +8,7 @@ LIFECYCLE = {
     'step': 'experimental',
     'instrumentScreen': 'experimental',
     'instrumentInput': 'experimental',
+    'instrumentMapping': 'experimental',
     'globalState': 'experimental',
     'ampEnvelope': 'experimental',
     'settled': 'experimental',
@@ -36,6 +37,8 @@ def machine_features(record, version, definition, timed_step):
     resources = definition['resources']
     require('parameterEdit' not in resources, 'SDK 2.x replaces parameterEdit with modelEdit')
     used = {key for key in ('romFloat', 'globalState', 'ampEnvelope') if resources.get(key)}
+    if 'instrumentMapping' in names:
+        require('instrumentInput' in names, 'instrumentMapping requires instrumentInput')
     if 'instrumentInput' in names:
         require('instrumentScreen' in names, 'instrumentInput requires instrumentScreen')
     if 'instrumentScreen' in names:

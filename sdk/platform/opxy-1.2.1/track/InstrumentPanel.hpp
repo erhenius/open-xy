@@ -4,6 +4,9 @@
 
 #include <opxy/track_control/InstrumentScreen.hpp>
 
+#ifdef OPXY_INSTRUMENT_MAPPING
+#include "../display/InstrumentOffer.hpp"
+#endif
 #include "../runtime/Stock.hpp"
 
 namespace opxy::platform {
@@ -25,6 +28,11 @@ class InstrumentPanel {
         const u32* top{}; ///< Foreground controller instance.
         u32 controller{}; ///< Foreground controller type.
 
+#ifdef OPXY_INSTRUMENT_MAPPING
+        u32 filter{};   ///< Filter model of the selected pattern.
+        u32 scramble{}; ///< Last observed instrument scramble for this track.
+#endif
+
         /// @param other Context resolved at dispatch or delivery.
         /// @return True when both describe the same live instrument view.
         bool matches(const Context& other) const
@@ -32,6 +40,9 @@ class InstrumentPanel {
             return block && project == other.project && scene == other.scene &&
                    block == other.block && engine == other.engine && track == other.track &&
                    module == other.module && held == other.held && top == other.top &&
+#ifdef OPXY_INSTRUMENT_MAPPING
+                   filter == other.filter && scramble == other.scramble &&
+#endif
                    controller == other.controller;
         }
     };
@@ -57,6 +68,22 @@ class InstrumentPanel {
     u32 origin_{};    ///< Project in which the first track went down.
     u32 module_{};    ///< Module at the start of the hold.
 
+#ifdef OPXY_INSTRUMENT_MAPPING
+    u32 bankPress_{}; ///< Captured button code, or zero after intervening movement or a chord.
+
+    /// @param toggle True after a clean, claimed click on the configured button.
+    void reportLayout(bool toggle)
+    {
+        if (view_.module || !input_.layout) {
+            return;
+        }
+        track_control::InstrumentLayout layout{};
+        instrumentLayout(view_.track, toggle, layout);
+        layout.filter = view_.filter;
+        input_.layout(layout);
+    }
+#endif
+
     /// @param key Profile key number.
     /// @return Current physical state tracked by stock.
     static bool down(u32 key)
@@ -70,8 +97,9 @@ class InstrumentPanel {
         return stock<const u32*()>(0x8c0944b0)();
     }
 
+    /// @param input Registration to revalidate before publishing or consuming a batch.
     /// @return Empty outside a live M1 to M3 context.
-    static Context context()
+    static Context context([[maybe_unused]] const Input& input)
     {
         const u32 project = word(0x840a0524);
         const u32 track = selected_track();
@@ -87,15 +115,16 @@ class InstrumentPanel {
                 held |= 1u << t;
             }
         }
-        return {project,
-                byte(project + 6),
-                stock<u32(u32)>(0x8d587708)(track),
-                track_engine(track),
-                track,
-                module,
-                held,
-                current,
-                *current};
+        const u32 block = stock<u32(u32)>(0x8d587708)(track);
+        Context result{project, byte(project + 6), block,   track_engine(track), track, module,
+                       held,    current,           *current};
+#ifdef OPXY_INSTRUMENT_MAPPING
+        if (input.layout && !module && block) {
+            result.filter = word(block + 0x28);
+            result.scramble = instrumentScramble(track);
+        }
+#endif
+        return result;
     }
 
     /// @param kind Dispatch type.
@@ -136,6 +165,9 @@ public:
         const auto reset = input_.cancel;
         input_ = {};
         count_ = held_ = 0;
+#ifdef OPXY_INSTRUMENT_MAPPING
+        bankPress_ = 0;
+#endif
         if (reset) {
             reset();
         }
@@ -165,13 +197,16 @@ public:
             cancel();
             return;
         }
-        const auto next = context();
+        const auto next = context(input);
         if (input_.claim && !view_.matches(next)) {
             cancel();
         }
         if (next.block && next.controller) {
             view_ = next;
             input_ = input;
+#ifdef OPXY_INSTRUMENT_MAPPING
+            reportLayout(false);
+#endif
         }
     }
 
@@ -179,7 +214,7 @@ public:
     /// @return True only for an unchanged foreground and track binding.
     bool active(bool current)
     {
-        if (input_.claim && (!current || !view_.matches(context()))) {
+        if (input_.claim && (!current || !view_.matches(context(input_)))) {
             cancel();
         }
         return input_.claim != nullptr;
@@ -202,6 +237,11 @@ public:
     /// @return True if the caller must consume this edge.
     bool key(u32 code, bool pressed, bool pairedOnly, bool current)
     {
+#ifdef OPXY_INSTRUMENT_MAPPING
+        if (pressed && code != bankPress_) {
+            bankPress_ = 0;
+        }
+#endif
         if (code >= kFirstTrack && code < kFirstTrack + kTracks && !pairedOnly) {
             const u32 bit = 1u << (code - kFirstTrack);
             if (pressed && !down(code)) {
@@ -264,11 +304,26 @@ public:
             if (!input_.claim(event)) {
                 return false;
             }
+#ifdef OPXY_INSTRUMENT_MAPPING
+            if (!view_.module && input_.layout && input_.bankButton && event.encoder &&
+                input_.bankButton.value() == event.encoder.value() && !event.shift &&
+                !event.tempo && !held_ && event.heldEncoders == (1u << (code - kFirstClick))) {
+                bankPress_ = code;
+            }
+#endif
             forwarded_ &= ~bit;
             captured_ |= bit;
             held_ |= bit;
         } else {
             held_ &= ~bit;
+#ifdef OPXY_INSTRUMENT_MAPPING
+            if (bankPress_ == code) {
+                bankPress_ = 0;
+                if (!event.shift && !event.tempo && count_ < track_control::kPanelCapacity) {
+                    reportLayout(true);
+                }
+            }
+#endif
         }
         append(event);
         return true;
@@ -297,6 +352,14 @@ public:
             core::Optional<hardware::Encoder>{static_cast<hardware::Encoder>(index % 4)};
         event.movement = values[0];
         event.detents = values[1];
+#ifdef OPXY_INSTRUMENT_MAPPING
+        bankPress_ = 0;
+        if (!view_.module && input_.layout) {
+            track_control::InstrumentLayout layout{};
+            instrumentLayout(track, false, layout);
+            event.target = layout.target(event.encoder.value(), event.shift);
+        }
+#endif
         if (!input_.claim(event)) {
             return false;
         }

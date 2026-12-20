@@ -16,6 +16,19 @@ void sdk_send_refresh() __asm__("sdk_send_refresh");
 opxy::u32 sdk_sample_screen(opxy::u32) __asm__("sdk_sample_screen");
 }
 
+#ifdef OPXY_INSTRUMENT_MAPPING
+// Compositor and owner lifetime test. The actual bank table is covered by instrument_mapping.cpp.
+opxy::u32 opxy::platform::instrumentScramble(u32) { return 0; }
+void opxy::platform::instrumentLayout(u32 track, bool toggle, track_control::InstrumentLayout& out) {
+    static bool second;
+    if (toggle) second = !second;
+    out.track = hardware::InstrumentTrack::fromNumber(track + 1).value();
+    out.hasAlternates = true;
+    out.secondBank = second;
+    for (u32 i = 0; i < 4; ++i) out.positions[i].visible = hardware::TrackWord::fromIndex(i + (second ? 4 : 0));
+}
+#endif
+
 namespace {
 using opxy::i32;
 using opxy::u32;
@@ -161,6 +174,15 @@ bool register_screen, want_screen, hud_ready = true, visible;
 #ifdef OPXY_INSTRUMENT_INPUT
 using Event = opxy::track_control::PanelEvent;
 bool register_input, hide_menu;
+#ifdef OPXY_INSTRUMENT_MAPPING
+u32 selected_filter = 7, layout_reports;
+bool second_bank;
+void layout(const opxy::track_control::InstrumentLayout& view) {
+    ++layout_reports;
+    second_bank = view.secondBank;
+    require(view.filter == selected_filter && view.track.number() == selected + 1, "Stale M1 layout");
+}
+#endif
 u32 cancellations, received;
 unsigned char input_enabled = 1;
 Event batch[opxy::track_control::kPanelCapacity];
@@ -235,9 +257,15 @@ void run(u32 copy, const control::Input* input, control::Overlay* overlay) {
     overlay->input_route = route_choice;
 #ifdef OPXY_INSTRUMENT_INPUT
     if (register_input) {
+        opxy::track_control::InstrumentInput hooks{claim, receive, cancel_panel, hide_track_menu};
+#ifdef OPXY_INSTRUMENT_MAPPING
+        opxy::track_control::Overlay writes{*overlay, sdk_control_offer_screen, true, true};
+        hooks.layout = layout;
+        hooks.bankButton = opxy::core::Optional<opxy::hardware::Encoder>{opxy::hardware::Encoder::DarkGray};
+#else
         opxy::track_control::Overlay writes{*overlay, sdk_control_offer_screen, true};
-        require(writes.offerInstrumentScreen(request_screen, screen_decision,
-                {claim, receive, cancel_panel, hide_track_menu}), "Input registration rejected");
+#endif
+        require(writes.offerInstrumentScreen(request_screen, screen_decision, hooks), "Input registration rejected");
     } else
 #endif
     if (register_screen) {
@@ -347,6 +375,9 @@ opxy::platform::Address opxy::platform::host_stock_address(opxy::platform::Addre
         const u32 block = (address - kBlocks) / kBlockBytes, track = block % 16;
         const u32 offset = (address - kBlocks) % kBlockBytes;
         if (offset == 0x18) return reinterpret_cast<Address>(&engines[track]);
+#ifdef OPXY_INSTRUMENT_MAPPING
+        if (offset == 0x28) return reinterpret_cast<Address>(&selected_filter);
+#endif
         const u32 at = offset - 0x3864;
         if (track < control::tracks && at < sizeof(bases[0]))
             return reinterpret_cast<Address>(&(block >= 16 ? second_bases : bases)[track][at / 4]);
@@ -548,6 +579,24 @@ static void check_panel() {
         require(received == 2 && batch[0].shift && batch[0].heldEncoders == 1 &&
                 batch[1].shift == !shiftFirst && !batch[1].heldEncoders, "Late modifier sampling");
     }
+#ifdef OPXY_INSTRUMENT_MAPPING
+    require(layout_reports && !second_bank, "No primary layout on selection");
+    require(edge(10, true) && !edge(1, true) && !edge(1, false) && edge(10, false) &&
+            !second_bank, "Tempo inside K1 became a bank click");
+    tick(0, "Modifier changed a stored value");
+    require(turn(2, 0, large, false) && edge(10, true) && edge(10, false) && second_bank &&
+            turn(2, 0, large, false), "No M1 bank change");
+    tick(0, "Bank switch edited stock");
+    require(received == 4 && batch[0].target.word && batch[0].target.word.value().index() == 0 &&
+            batch[3].target.word && batch[3].target.word.value().index() == 4,
+            "K1 turns crossed a bank boundary");
+    received = 0;
+    require(turn(2, 0, large, false), "No turn before a filter change");
+    ++selected_filter;
+    tick(0, "Filter change edited stock");
+    require(!received, "Old filter kept a queued edit");
+    check_frame(1, hud_page, 1, true);
+#endif
     // K4 sweep. Opposite signed movement, zero-detent motion and two steps stay distinct.
     require(edge(13, true) && turn(2, 3, small, false), "K4 sweep start");
     shift = 1;
@@ -580,6 +629,7 @@ static void check_panel() {
         check_frame(1, hud_page, 1, true);
         require(turn(2, m == 1 ? 35 : 23, small, false) && !turn(2, 35, small, true), "Wrong module mapping");
         tick(0, "Page turn changed stock");
+        require(batch[0].target.kind == opxy::track_control::EngineTarget::Kind::Unmapped, "M1 target on M2 or M3");
         require(received == 1 && batch[0].encoder.value() == opxy::hardware::Encoder::White &&
                 static_cast<u32>(batch[0].module) == m+1, "M2 or M3 mapping");
         require(!edge(16, false), "Track release intercepted");

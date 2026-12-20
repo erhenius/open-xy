@@ -117,6 +117,17 @@ class TrackControl(unittest.TestCase):
             machine = replace(machine, experimental=names)
             self.assertIn('sdk_control_offer_screen, true', binding())
             self.assertIn(input_flag, native.sdk_unit_defines(config(), [machine]))
+            map_flag = '-DOPXY_INSTRUMENT_MAPPING=1'
+            self.assertNotIn(map_flag, native.sdk_unit_defines(config(), [machine]))
+            self.assertNotIn('sdk_control_offer_screen, true, true', binding())
+            with self.assertRaisesRegex(ValueError, 'requires instrumentInput'):
+                machine_features({'experimental': ['instrumentScreen', 'instrumentMapping']},
+                                 machine.sdk, machine.definition, False)
+            manifest['experimental'].append('instrumentMapping')
+            names = machine_features(manifest, machine.sdk, machine.definition, False)
+            machine = replace(machine, experimental=names)
+            self.assertIn('sdk_control_offer_screen, true, true', binding())
+            self.assertIn(map_flag, native.sdk_unit_defines(config(), [machine]))
             services = native.active_services(config(), native.service_users([machine]))
             self.assertTrue({'control_keys', 'control', 'extensions'} <= set(services))
             self.assertIn('extension_stock', {step for _name, _m, step in native.plan([machine])})
@@ -348,6 +359,10 @@ class TrackControl(unittest.TestCase):
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_instrument_panel_ownership(self):
         self.run_gui_tick(['-DOPXY_INSTRUMENT_INPUT=1'])
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_instrument_mapping_ownership(self):
+        self.run_gui_tick(['-DOPXY_INSTRUMENT_INPUT=1', '-DOPXY_INSTRUMENT_MAPPING=1'])
 
     def run_gui_tick(self, flags):
         platform = ROOT / 'sdk/platform/opxy-1.2.1'

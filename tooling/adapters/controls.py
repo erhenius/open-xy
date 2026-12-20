@@ -196,6 +196,8 @@ def generate_control(directory, m):
     offer = ', sdk_control_offer_screen' if v2 and 'instrumentScreen' in m.experimental else ''
     if offer and 'instrumentInput' in m.experimental:
         offer += ', true'
+        if 'instrumentMapping' in m.experimental:
+            offer += ', true'
     source = render('track_control',
         PREPARE=f'    opxy::track_control::Overlay writes{{*overlay{offer}}};\n' if v2 else '',
         ARGUMENTS='opxy::track_control::Input{*input}, writes' if v2 else '*input, *overlay',

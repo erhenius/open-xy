@@ -7,6 +7,9 @@
 - Add experimental [panel ownership](docs/machines/track-control.md#instrument-panel-ownership)
   with `instrumentInput`. The chosen display can claim individual keys and
   turns. A lost claim cancels pending gestures and absorbs late releases.
+- Add [M1 parameter mapping](docs/machines/track-control.md#m1-parameter-mapping)
+  with `instrumentMapping`. The winning controller can follow visible controls,
+  claim a bank click and receive the destination of each turn.
 - Select the new contract per machine. Existing machines can share the same build.
 - Define mappings, units, captions and display budgets in schema 2. Generated
   headers supply parameter IDs, descriptors and the display frame.

@@ -67,6 +67,17 @@ int main()
         OPXY_REQUIRE(hooks.input.claim && hooks.input.receive && hooks.input.cancel);
     }, true};
     OPXY_REQUIRE(interactive.offerInstrumentScreen(request, selected, handlers));
+    track_control::Overlay mapped{writes, [](const track_control::InstrumentScreen& hooks) {
+        OPXY_REQUIRE(hooks.input.layout && hooks.input.bankButton);
+    }, true, true};
+    handlers.bankButton = core::Optional<hardware::Encoder>{hardware::Encoder::DarkGray};
+    OPXY_REQUIRE(!mapped.offerInstrumentScreen(request, selected, handlers));
+    handlers.layout = [](const track_control::InstrumentLayout&) {};
+    OPXY_REQUIRE(!interactive.offerInstrumentScreen(request, selected, handlers));
+    OPXY_REQUIRE(mapped.offerInstrumentScreen(request, selected, handlers));
+    handlers.bankButton = core::Optional<hardware::Encoder>{static_cast<hardware::Encoder>(4)};
+    OPXY_REQUIRE(!mapped.offerInstrumentScreen(request, selected, handlers));
+    handlers = {handlers.claim, handlers.receive, handlers.cancel};
     handlers.cancel = nullptr;
     OPXY_REQUIRE(!interactive.offerInstrumentScreen(request, selected, handlers));
     const hardware::InstrumentTrack target{hardware::InstrumentId::Track5};

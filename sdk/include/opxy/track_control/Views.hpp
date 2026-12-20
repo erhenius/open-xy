@@ -103,9 +103,10 @@ public:
     /// @param raw Host record backing the borrowed view.
     /// @param offer Optional screen service supplied by an experimental v2 adapter.
     /// @param inputEnabled True only in an adapter that opted into instrumentInput.
+    /// @param mappingEnabled True only when the adapter also opted into instrumentMapping.
     explicit Overlay(detail::abi::TrackOverlay& raw, void (*offer)(const InstrumentScreen&) = nullptr,
-                     bool inputEnabled = false)
-        : raw_(raw), offer_(offer), inputEnabled_(inputEnabled)
+                     bool inputEnabled = false, bool mappingEnabled = false)
+        : raw_(raw), offer_(offer), inputEnabled_(inputEnabled), mappingEnabled_(mappingEnabled)
     {
     }
     /// @brief Queue an instrument word overlay for the current tick.
@@ -169,13 +170,14 @@ public:
     /// @param request Offer the registered display on an eligible frame.
     /// @param selected Receive the final visibility decision.
     /// @param input Claim individual controls after selection. Callbacks live until withdrawal.
-    /// @return False without both opt-ins or any required callback.
+    /// @return False without required opt-ins and callbacks or for an invalid bank button.
     [[nodiscard]] bool offerInstrumentScreen(InstrumentScreen::Request request,
                                              InstrumentScreen::Selected selected,
                                              const InstrumentInput& input)
     {
         if (!inputEnabled_ || !offer_ || !request || !selected || !input.claim || !input.receive ||
-            !input.cancel) {
+            !input.cancel || (input.layout && !mappingEnabled_) ||
+            (input.bankButton && (!input.layout || static_cast<u32>(input.bankButton.value()) >= 4))) {
             return false;
         }
         offer_({request, selected, input});
@@ -194,6 +196,8 @@ private:
     void (*offer_)(const InstrumentScreen&);
     /// Permission for the input overload, independent of other machines in this build.
     bool inputEnabled_;
+    /// Permission for the optional layout and bank controls.
+    bool mappingEnabled_;
 };
 } // namespace track_control
 } // namespace v2

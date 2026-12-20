@@ -359,8 +359,9 @@ bool currentProvider() {
 /// @param pairedOnly True before chord dispatch, false on the normal forward path.
 /// @return Whether to consume this key.
 bool panelKey(u32 code, bool pressed, bool pairedOnly) {
-    if (code < 6 || code > 21) return false;
-    return panel.key(code, pressed, pairedOnly, currentProvider());
+    // A modifier can go down and up entirely inside an encoder press.
+    // Let the panel disarm a pending click without claiming the modifier.
+    return panel.key(code, pressed, pairedOnly, code >= 6 && code <= 21 && currentProvider());
 }
 
 /// @param track Zero-based instrument.
@@ -437,6 +438,10 @@ void bindScreen(const ScreenProvider& next) {
 #endif
     if (activeScreen.machine == next.machine && activeScreen.host == next.host &&
 #ifdef OPXY_INSTRUMENT_INPUT
+#ifdef OPXY_INSTRUMENT_MAPPING
+        previous.layout == incoming.layout && previous.bankButton.hasValue() == incoming.bankButton.hasValue() &&
+        (!previous.bankButton || previous.bankButton.value() == incoming.bankButton.value()) &&
+#endif
         previous.claim == incoming.claim && previous.receive == incoming.receive &&
         previous.cancel == incoming.cancel && previous.hideTrackMenu == incoming.hideTrackMenu &&
 #endif

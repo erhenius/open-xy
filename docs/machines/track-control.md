@@ -287,8 +287,8 @@ The last callback is optional. The others must remain callable until withdrawal.
   between detents is valid. Choose one value for an edit. Adding the two
   would count the same gesture twice. The synth path decodes the position
   from the active module and stock word. The sample path supplies the
-  physical position before remapping. The event describes the encoder.
-  It does not resolve an alternate M1 parameter.
+  physical position before remapping. To resolve a turn to a parameter,
+  opt into [M1 parameter mapping](#m1-parameter-mapping).
 - `cancel()` clears the machine's pending gesture. Overflow discards the
   entire undelivered batch. Losing the display, changing context, replacing
   or muting the controller, and loading a project also invalidate pending
@@ -301,3 +301,67 @@ The last callback is optional. The others must remain callable until withdrawal.
 The real GUI adapters run against host doubles in `tests/test_track_control.py`.
 Before a device release, check the held menu and its actions, the physical
 encoder positions on each module, and a K4 sweep across a view change.
+
+### M1 parameter mapping
+
+An SDK 2 controller can add `"instrumentMapping"` to the experimental list
+alongside `"instrumentScreen"` and `"instrumentInput"`. Supply a layout
+callback to the input registration. For example, an editor can use K1 to
+switch banks on the selected instrument.
+
+```cpp
+using namespace opxy;
+using Event = track_control::PanelEvent;
+using Kind = track_control::EngineTarget::Kind;
+
+static track_control::InstrumentLayout current{};
+
+static void observe(const track_control::InstrumentLayout& layout)
+{
+    current = layout;
+}
+
+static bool claimM1(const Event& event)
+{
+    if (event.module != hardware::Module::M1 || !event.encoder || event.shift) return false;
+    if (event.kind == Event::Kind::Press)
+        return current.hasAlternates && event.encoder.value() == hardware::Encoder::DarkGray;
+    return event.target.kind == Kind::Word || event.target.kind == Kind::Empty;
+}
+```
+
+Register with `track_control::InstrumentInput input{claimM1, receive, cancel, nullptr, observe}`
+and set `input.bankButton = core::Optional<hardware::Encoder>{hardware::Encoder::DarkGray}`
+before offering the screen. Leave the button empty for observation alone.
+
+- The GUI calls `observe` on each winning M1 frame and after a bank click.
+  Copy the layout during the call. Compare the track, engine, filter model
+  and wrapping per-track scramble number to refresh the editor. An engine,
+  filter or scramble change invalidates pending edits. Clear any cached
+  display state on cancellation.
+- Each position reports its primary, first alternate and actual visible
+  word. A shared control repeats its primary. An explicit gap is empty.
+  A position may already be further along its independent cycle. A claimed
+  unshifted click switches all four positions to their first alternates,
+  or returns a mixed or second bank to the primary row. The switch is on
+  release. Repeats, turns during the press and cancelled presses cannot
+  trigger another switch.
+- In `receive`, use the target **on the event**. It was captured before
+  any later bank change. For `Word`, edit `event.target.word.value()` once.
+  A nonzero `choices` gives the step count. Zero means continuous or no
+  step count in the SDK table. For `Empty`, consume without editing.
+  The service itself never writes a parameter. Unclaimed turns continue
+  through the normal instrument handler.
+- With Shift down, `Shift` identifies a separate field. Its default is a
+  zero-based choice index or a 0–100 amount when `choices` is zero. An
+  absent Shift field is empty. Without a registered Shift row, a fine
+  turn follows the visible word. Leave `Native` to the sampler or drum
+  handler. A controller can still claim its own Shift gestures.
+- Stock engines and unavailable registrations report `registered == false`
+  and four primary positions with unknown step counts. They have no bank
+  switch. Other modules and controllers without a layout callback get
+  `Unmapped`. Screen and input priority stay the same.
+
+For a host regression, run the `test_m1_owned_turns` case in
+`tests/test_synth_steps.py`. Check the displayed row and actual edit on
+hardware before a release.

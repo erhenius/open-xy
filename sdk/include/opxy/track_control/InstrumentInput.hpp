@@ -3,7 +3,7 @@
 #pragma once
 
 #include <opxy/core/Span.hpp>
-#include <opxy/hardware/Track.hpp>
+#include <opxy/track_control/InstrumentLayout.hpp>
 
 namespace opxy {
 inline namespace v2 {
@@ -22,13 +22,14 @@ struct PanelEvent {
     hardware::Module module{hardware::Module::M1};                   ///< M1, M2 or M3.
     hardware::Key key{hardware::Key::None};      ///< M1 to M4 or encoder button. None for turns.
     core::Optional<hardware::Encoder> encoder{}; ///< Physical encoder on turns and clicks.
-    i32 movement{};    ///< Signed continuous displacement in native units, zero for keys.
-    i32 detents{};     ///< Signed whole steps, zero between steps and on keys.
-    u8 heldTracks{};   ///< Bit zero is track 1.
-    u8 heldEncoders{}; ///< K1 to K4 in the low four bits, after this edge.
-    bool shift{};      ///< Shift was down at dispatch.
-    bool tempo{};      ///< Tempo was down at dispatch.
-    bool instrument{}; ///< Instrument was down at dispatch.
+    i32 movement{};        ///< Signed continuous displacement in native units, zero for keys.
+    i32 detents{};         ///< Signed whole steps, zero between steps and on keys.
+    u8 heldTracks{};       ///< Bit zero is track 1.
+    u8 heldEncoders{};     ///< K1 to K4 in the low four bits, after this edge.
+    bool shift{};          ///< Shift was down at dispatch.
+    bool tempo{};          ///< Tempo was down at dispatch.
+    bool instrument{};     ///< Instrument was down at dispatch.
+    EngineTarget target{}; ///< M1 turn destination fixed before queueing.
 };
 
 /// Fixed upper bound on the ordered batch delivered per GUI tick.
@@ -45,11 +46,16 @@ struct InstrumentInput {
     using Cancel = void (*)();
     /// Return true to omit the held track menu's drawing while the display wins.
     using HideMenu = bool (*)();
+    /// Observe the winning M1 layout before drawing and after a bank switch. Copy before returning.
+    using Layout = void (*)(const InstrumentLayout&);
 
     Claim claim{};            ///< Required predicate. A paired release needs no second decision.
     Receive receive{};        ///< Required batch callback.
     Cancel cancel{};          ///< Required reset callback. Never commit a partial gesture here.
     HideMenu hideTrackMenu{}; ///< Optional paint decision. Menu actions still go to stock.
+    Layout layout{};          ///< Request mapping and per-turn targets with instrumentMapping.
+    core::Optional<hardware::Encoder>
+        bankButton{}; ///< Optional unshifted click to switch both banks.
 };
 } // namespace track_control
 } // namespace v2

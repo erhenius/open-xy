@@ -15,6 +15,15 @@ struct InstrumentOffer {
     track_control::InstrumentScreen::Selected selected{}; ///< GUI decision callback.
 };
 #ifdef OPXY_INSTRUMENT_INPUT
+#ifdef OPXY_INSTRUMENT_MAPPING
+/// @param track Zero-based instrument track.
+/// @return Current per-track scramble serial, including stock engines.
+u32 instrumentScramble(u32 track);
+/// @param track Zero-based instrument track of the selected display.
+/// @param toggle True only on a paired bank click by the current owner.
+/// @param out Copy of the control table and current selection after the optional switch.
+void instrumentLayout(u32 track, bool toggle, track_control::InstrumentLayout& out);
+#endif
 /// Held track menu layer on the current profile.
 constexpr u32 kTrackMenuPage = 74;
 

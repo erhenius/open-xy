@@ -25,6 +25,7 @@ Use distinct names and include only features the code actually needs.
 | `step` | Timed step callback |
 | `instrumentScreen` | [Offer a registered AUX display on instrument pages](machines/track-control.md#instrument-screen-offers) |
 | `instrumentInput` | [Claim keys and encoder turns on the selected instrument display](machines/track-control.md#instrument-panel-ownership) |
+| `instrumentMapping` | [Read the M1 layout and switch banks on an owned click](machines/track-control.md#m1-parameter-mapping) |
 | `globalState` | Player storage shared across projects |
 | `ampEnvelope` | Drum kit amplitude envelope resource |
 | `settled` | Voice idle detection callback |
