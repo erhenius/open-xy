@@ -101,7 +101,9 @@ class Overlay {
 public:
     /// @brief Borrow the queue of edits for this control tick.
     /// @param raw Host record backing the borrowed view.
-    explicit Overlay(detail::abi::TrackOverlay& raw) : raw_(raw)
+    /// @param offer Optional screen service supplied by an experimental v2 adapter.
+    explicit Overlay(detail::abi::TrackOverlay& raw, void (*offer)(const InstrumentScreen&) = nullptr)
+        : raw_(raw), offer_(offer)
     {
     }
     /// @brief Queue an instrument word overlay for the current tick.
@@ -147,6 +149,20 @@ public:
     {
         raw_.own_turns = capture;
     }
+    /// @brief Renew an AUX display request for one GUI tick. This grants no input rights.
+    /// @param request Decide whether to offer this machine's own page on an instrument frame.
+    /// @param selected Receive the decision and clear display state on withdrawal.
+    /// @return False for missing callbacks or a controller without the instrumentScreen opt-in.
+    /// @note Registration can lose to a lower AUX track. Only selected reports visibility.
+    [[nodiscard]] bool offerInstrumentScreen(InstrumentScreen::Request request,
+                                             InstrumentScreen::Selected selected)
+    {
+        if (!offer_ || !request || !selected) {
+            return false;
+        }
+        offer_({request, selected});
+        return true;
+    }
     /// @return The writable words shared with the controller display.
     core::Span<i32> display()
     {
@@ -156,6 +172,8 @@ public:
 private:
     /// Backing record borrowed until this callback returns.
     detail::abi::TrackOverlay& raw_;
+    /// GUI submission function for this adapter, null for ordinary controllers.
+    void (*offer_)(const InstrumentScreen&);
 };
 } // namespace track_control
 } // namespace v2

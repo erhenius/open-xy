@@ -51,6 +51,15 @@ int main()
     detail::abi::TrackOverlay writes{};
     track_control::Input input{tick};
     track_control::Overlay out{writes};
+    const auto request = [](const track_control::InstrumentFrame&) { return true; };
+    const auto selected = [](core::Optional<hardware::InstrumentTrack>, bool) {};
+    OPXY_REQUIRE(!out.offerInstrumentScreen(request, selected));
+    track_control::Overlay enabled{writes, [](const track_control::InstrumentScreen& hooks) {
+        OPXY_REQUIRE(hooks.request && hooks.selected);
+    }};
+    OPXY_REQUIRE(!enabled.offerInstrumentScreen(nullptr, selected));
+    OPXY_REQUIRE(!enabled.offerInstrumentScreen(request, nullptr));
+    OPXY_REQUIRE(enabled.offerInstrumentScreen(request, selected));
     const hardware::InstrumentTrack target{hardware::InstrumentId::Track5};
     constexpr auto cutoff = hardware::TrackParameter::FilterCutoff;
     tick.values[4][16] = 123;

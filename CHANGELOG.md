@@ -2,6 +2,8 @@
 
 ## 2.0 beta
 
+- A unique AUX controller can [offer its display on instrument pages](docs/machines/track-control.md#instrument-screen-offers)
+  with the experimental `instrumentScreen` opt-in. The active player keeps priority.
 - Select the new contract per machine. Existing machines can share the same build.
 - Define mappings, units, captions and display budgets in schema 2. Generated
   headers supply parameter IDs, descriptors and the display frame.

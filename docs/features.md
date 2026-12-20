@@ -23,6 +23,7 @@ Use distinct names and include only features the code actually needs.
 | `romFloat` | Device ROM floating-point math |
 | `hidePages` | Hide selected stock pages |
 | `step` | Timed step callback |
+| `instrumentScreen` | [Offer a registered AUX display on instrument pages](machines/track-control.md#instrument-screen-offers) |
 | `globalState` | Player storage shared across projects |
 | `ampEnvelope` | Drum kit amplitude envelope resource |
 | `settled` | Voice idle detection callback |

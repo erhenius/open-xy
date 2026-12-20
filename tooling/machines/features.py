@@ -6,6 +6,7 @@ LIFECYCLE = {
     'romFloat': 'experimental',
     'hidePages': 'experimental',
     'step': 'experimental',
+    'instrumentScreen': 'experimental',
     'globalState': 'experimental',
     'ampEnvelope': 'experimental',
     'settled': 'experimental',
@@ -34,6 +35,10 @@ def machine_features(record, version, definition, timed_step):
     resources = definition['resources']
     require('parameterEdit' not in resources, 'SDK 2.x replaces parameterEdit with modelEdit')
     used = {key for key in ('romFloat', 'globalState', 'ampEnvelope') if resources.get(key)}
+    if 'instrumentScreen' in names:
+        control = resources.get('trackControl', {})
+        require(control.get('unique') and control.get('aux'),
+                'instrumentScreen requires unique trackControl with an AUX assignment')
     if definition.get('hidePages'):
         used.add('hidePages')
     if timed_step:

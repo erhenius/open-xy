@@ -193,8 +193,9 @@ def generate_control(directory, m):
     control, namespace, p = track_control(m), m.definition['id'], m.prefix
     copies = 1 if control.get('unique') else 16  # a copy per track, aux tracks included
     v2 = m.sdk[0] == 2
+    offer = ', sdk_control_offer_screen' if v2 and 'instrumentScreen' in m.experimental else ''
     source = render('track_control',
-        PREPARE='    opxy::track_control::Overlay writes{*overlay};\n' if v2 else '',
+        PREPARE=f'    opxy::track_control::Overlay writes{{*overlay{offer}}};\n' if v2 else '',
         ARGUMENTS='opxy::track_control::Input{*input}, writes' if v2 else '*input, *overlay',
         NATIVE_NAME=m.native_name,
         NAMESPACE=namespace,

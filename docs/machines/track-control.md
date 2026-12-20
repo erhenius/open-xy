@@ -118,8 +118,10 @@ variables. The control can pass sixteen words to its display each tick in
 `opxy::control::from_control(index)`: the words of the copy on the selected
 track, 0 when it did not run, and always 0 in browser previews.
 
-A machine draws only on its own page: track control paints nothing over other
-tracks' pages.
+A machine draws on its own page. With an [instrument screen offer](#instrument-screen-offers)
+the compositor can draw that page at the instrument layer. During that draw
+alone, `from_control()` reads the AUX controller's display words. The frame's
+track and parameter values still describe the instrument.
 
 ### Reading and setting other tracks
 
@@ -194,3 +196,43 @@ is not in tracks 1-8's engine list: it is chosen on its aux track only.
 
 It runs on the GUI side like any track control machine; nothing changes on the
 audio side but the silenced CV output.
+
+### Instrument screen offers
+
+A unique AUX controller with its own display can offer that display on the
+selected instrument's engine, envelope or filter page. Add
+`"experimental": ["instrumentScreen"]` to an SDK 2 machine's `machine.json`.
+Keep the existing `trackControl` resource and AUX assignment.
+
+```cpp
+using namespace opxy;
+static u32 visibleTrack = 0;
+
+static bool request(const track_control::InstrumentFrame& frame)
+{
+    const u32 button = 1u << (frame.track.number() - 1);
+    return frame.heldTracks == button && !frame.shift;
+}
+
+static void selected(core::Optional<hardware::InstrumentTrack> track, bool shown)
+{
+    visibleTrack = shown && track ? track.value().number() : 0;
+}
+```
+
+In `control()`, call `overlay.offerInstrumentScreen(request, selected)` on
+every GUI tick that should maintain the offer. If it returns false, clear
+`visibleTrack`. Only the selection callback confirms visibility. The callbacks
+must remain valid until withdrawal. Both run on the GUI thread. Use bounded
+work and keep the frame reference only during `request`.
+
+The compositor asks at most once per frame. The frame supplies the source
+page, typed instrument and module, the held track mask (bit 0 for track 1)
+and physical Shift, Tempo and Instrument states. The host resolves the
+destination from the registered machine. An active player has priority.
+If several AUX slots register, the lowest slot supplies the callbacks.
+
+The host reports a decision before drawing, including false on ineligible
+frames. On withdrawal, replacement, mute or project reset the previous
+provider receives an empty track and false. A display offer leaves input,
+stock menu actions, note routing and stored values alone.

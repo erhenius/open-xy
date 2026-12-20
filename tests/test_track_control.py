@@ -9,7 +9,7 @@ import unittest
 from platform_fixture import copy_unit
 
 from tooling import native, records
-from tooling.adapters import control_callbacks, generate_control, generate_track_controls
+from tooling.adapters import control_callbacks, generate_control, generate_screen_order, generate_track_controls
 from tooling.definitions import hidden_pages, validate_definition
 from tooling.formats import ldr, mapped_offset, sha
 from tooling.pipeline import ROOT, config
@@ -85,6 +85,28 @@ class TrackControl(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='track-control-') as folder:
             self.assertIn(', false, true}', generate_track_controls(folder, [synth]).read_text(encoding='utf-8'))
         self.assertIn(', false, true}', records.render(synth))
+
+    def test_instrument_screen_is_opt_in_for_each_controller(self):
+        from dataclasses import replace
+        from tooling.machines.features import machine_features
+        manifest = {'experimental': ['instrumentScreen']}
+        machine = fixture('probesynth')
+        with self.assertRaisesRegex(ValueError, 'instrumentScreen'):
+            machine_features(manifest, (2, 0), machine.definition, False)
+        machine = replace(machine, sdk=(2, 0), definition=with_control(machine.definition, {
+            'stateBytes': 8, 'stateAlignment': 4, 'unique': True, 'aux': [12]}))
+        with self.assertRaisesRegex(ValueError, 'SDK 2'):
+            machine_features(manifest, (1, 46), machine.definition, False)
+        flag = '-DOPXY_INSTRUMENT_SCREEN=1'
+        with tempfile.TemporaryDirectory() as directory:
+            def binding():
+                return generate_control(directory, machine).read_text(encoding='utf-8')
+            self.assertNotIn('sdk_control_offer_screen', binding())
+            self.assertNotIn(flag, native.sdk_unit_defines(config(), [machine]))
+            names = machine_features(manifest, machine.sdk, machine.definition, False)
+            machine = replace(machine, experimental=names)
+            self.assertIn('sdk_control_offer_screen', binding())
+            self.assertIn(flag, native.sdk_unit_defines(config(), [machine]))
 
     def test_only_the_machines_record_names_its_track_control_callbacks(self):
         synth = copy.deepcopy(fixture('probesynth'))
@@ -320,11 +342,13 @@ class TrackControl(unittest.TestCase):
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
             (folder / 'Stock.hpp').write_text(stock, encoding='utf-8')
             (folder / 'TrackControl.cpp').write_bytes((platform / platform_files.relative('TrackControl.cpp')).read_bytes())
+            generate_screen_order(folder)
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
             result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
                 '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
-                str(ROOT / 'tests/fixtures/track_control.cpp'), '-o', str(binary)],
+                '-DOPXY_INSTRUMENT_SCREEN=1', str(ROOT / 'tests/fixtures/track_control.cpp'),
+                str(folder / 'screen_order.cpp'), '-o', str(binary)],
                 capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30, **hidden)
