@@ -104,11 +104,19 @@ public:
     /// @param offer Optional screen service supplied by an experimental v2 adapter.
     /// @param inputEnabled True only in an adapter that opted into instrumentInput.
     /// @param mappingEnabled True only when the adapter also opted into instrumentMapping.
+    /// @param edits Optional factory provided only to guardedEdits controllers.
     explicit Overlay(detail::abi::TrackOverlay& raw, void (*offer)(const InstrumentScreen&) = nullptr,
-                     bool inputEnabled = false, bool mappingEnabled = false)
-        : raw_(raw), offer_(offer), inputEnabled_(inputEnabled), mappingEnabled_(mappingEnabled)
+                     bool inputEnabled = false, bool mappingEnabled = false,
+                     GuardedEdits (*edits)() = nullptr)
+        : raw_(raw), offer_(offer), inputEnabled_(inputEnabled), mappingEnabled_(mappingEnabled), edits_(edits)
     {
     }
+    /// @return The guarded editor for this callback. Empty without the guardedEdits opt-in.
+    [[nodiscard]] GuardedEdits edits() const
+    {
+        return edits_ ? edits_() : GuardedEdits{};
+    }
+
     /// @brief Queue an instrument word overlay for the current tick.
     /// @param track Track receiving this operation.
     /// @param parameter Target word within the track.
@@ -198,6 +206,8 @@ private:
     bool inputEnabled_;
     /// Permission for the optional layout and bank controls.
     bool mappingEnabled_;
+    /// Optional GUI factory. No raw pattern address crosses this boundary.
+    GuardedEdits (*edits_)();
 };
 } // namespace track_control
 } // namespace v2

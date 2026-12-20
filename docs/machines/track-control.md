@@ -365,3 +365,78 @@ before offering the screen. Leave the button empty for observation alone.
 For a host regression, run the `test_m1_owned_turns` case in
 `tests/test_synth_steps.py`. Check the displayed row and actual edit on
 hardware before a release.
+
+## Guarded parameter edits
+
+A unique AUX controller can opt into `"experimental": ["guardedEdits"]`
+in its SDK 2 manifest. Screen and input ownership are independent.
+Use [`overlay.edits()`](../../sdk/include/opxy/track_control/GuardedEdits.hpp)
+in `control` to change saved values during a sweep. Ordinary `store` and
+temporary overlays keep their existing behavior.
+
+This example tracks one field. Reset the receipt with the controller and
+use a separate tag and receipt per target for a multi-track sweep.
+
+```cpp
+using opxy::track_control::StoredEdit;
+static StoredEdit last{};
+
+void finished(opxy::u32, bool applied, const StoredEdit& result)
+{
+    if (applied) {
+        last = result; // A successful restore returns an empty receipt.
+    }
+}
+
+bool move(opxy::track_control::Overlay& overlay, opxy::hardware::InstrumentTrack track,
+          opxy::hardware::TrackWord word, opxy::i32 target)
+{
+    auto editor = overlay.edits();
+    if (last.confirmed()) {
+        return editor.write(last, target, 0, finished);
+    }
+    auto cell = editor.read(track, word);
+    return cell && editor.write(cell.value(), target, 0, finished);
+}
+
+bool bypass(opxy::track_control::Overlay& overlay)
+{
+    return overlay.edits().restore(last, 0, finished);
+}
+```
+
+- A read returns one saved field with an opaque identity. Use `sameContext`
+  to compare project, controller assignment, scene and AUX pattern.
+  Use `samePattern` to compare the destination instrument, pattern and models
+  across scenes. For a multi-field capture, check both as appropriate and
+  discard the capture on a mismatch. A read can start a write only during
+  that callback. Never save a receipt in a preset or project.
+- Read ordinary words 0–35 with `read`. For a mapped Shift turn, pass the
+  field number 0–7 to `readShift`. Missing controls have no value. Use the
+  registered choice index or a continuous value from 0 to 100. Each field
+  uses one queue entry. The SDK merges it with the latest sibling values.
+  The first edit of an unmarked row makes its defaults explicit. Restoring
+  the default leaves the row marked.
+- Each controller has 16 queue positions per tick shared with `store`.
+  Unchanged writes, invalid requests and overflow return false immediately
+  without a callback. Queue only selected tracks. Each accepted request
+  gets exactly one result, in order, after `control` returns. A sweep can
+  span ticks. Each field commits independently.
+- At commit the SDK checks ownership, project generation, scene, selected
+  patterns, destination models, both mute states and the expected value.
+  A rejection grants no receipt. Recheck the target before retrying.
+  An active lock or diverging live value keeps playback control.
+- Continue from the latest receipt to retain the starting value. Two
+  scenes can share a destination pattern. BYPASS can also restore a
+  previous pattern after a switch, without touching the new live pattern.
+  A changed selection during that request cancels it. `keep` retires the
+  receipt immediately without writing, for actions such as SET S.
+- The GUI tracks up to 704 outstanding fields across controllers. A new
+  field at capacity gets a rejected result. Existing receipts remain valid.
+  Restore, keep, or retire them on a detected change. A project reset or
+  loss of assignment clears the corresponding ownership.
+- This profile can observe allocation counts and models each GUI tick,
+  plus manual encoder edits. It has no per-slot generation counter.
+  A replacement with identical metadata and value entirely between
+  observations can escape detection. Test switching, locks and BYPASS on
+  hardware before release.

@@ -91,6 +91,8 @@ def sdk_unit_defines(profile, machines):
         defines += ('-DOPXY_INSTRUMENT_SCREEN=1',)
     if any('instrumentInput' in getattr(m, 'experimental', ()) for m in machines):
         defines += ('-DOPXY_INSTRUMENT_INPUT=1',)
+    if any('guardedEdits' in getattr(m, 'experimental', ()) for m in machines):
+        defines += ('-DOPXY_GUARDED_EDITS=1',)
     if any('instrumentMapping' in getattr(m, 'experimental', ()) for m in machines):
         defines += ('-DOPXY_INSTRUMENT_MAPPING=1',)
     return (defines + sdk_defines(machines) + ((MASTER_SHARED_DEFINE,) if master_shared(machines) else ()) +

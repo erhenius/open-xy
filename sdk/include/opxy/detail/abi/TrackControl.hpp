@@ -3,6 +3,10 @@
 #pragma once
 #include <opxy/core/Types.hpp>
 #include <opxy/track_control/InstrumentScreen.hpp>
+#include <opxy/track_control/GuardedEdits.hpp>
+
+/// @return A callback-scoped editor for an opted-in SDK 2 adapter.
+opxy::track_control::GuardedEdits sdk_control_edits();
 
 /// @brief Submit the callback pair for the current GUI tick from an opted-in adapter.
 /// @param screen Borrowed for this call. The adapter copies the callbacks.

@@ -368,6 +368,9 @@ u32 shift_turn(u32 project, u32 track, const SynthShift& s, const Track& t, u32 
     if (held) return sdk_project_locks_held_set(track, kStepWide, entry, next != own, next) ? 1 : 0;
     const u32 index = row::word_of(entry);
     const opxy::i32 value = row::with(current_value(track, index), entry, static_cast<u32>(next), s.defaults);
+#ifdef OPXY_GUARDED_EDITS
+    sdk_control_shift_edited(track, entry);
+#endif
     *reinterpret_cast<volatile opxy::i32*>(stock<u32(u32)>(0x8d587708)(track) + 0x3864 + index * 4) = value;
     stock<void(u32, u32, u32, opxy::i32)>(0x8d5acea8)(project, track, index, value);
     return 1;

@@ -132,6 +132,31 @@ class TrackControl(unittest.TestCase):
             self.assertTrue({'control_keys', 'control', 'extensions'} <= set(services))
             self.assertIn('extension_stock', {step for _name, _m, step in native.plan([machine])})
 
+    def test_guarded_edits_have_an_independent_sdk2_opt_in(self):
+        from dataclasses import replace
+        from tooling.machines.features import machine_features
+        manifest = {'experimental': ['guardedEdits']}
+        m = fixture('probesynth')
+        with self.assertRaisesRegex(ValueError, 'unique trackControl'):
+            machine_features(manifest, (2, 0), m.definition, False)
+        m = replace(m, sdk=(2, 0), definition=with_control(m.definition, {
+            'stateBytes': 8, 'stateAlignment': 4, 'unique': True, 'aux': [12]}))
+        with self.assertRaisesRegex(ValueError, 'SDK 2'):
+            machine_features(manifest, (1, 46), m.definition, False)
+        flag = '-DOPXY_GUARDED_EDITS=1'
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertNotIn(flag, native.sdk_unit_defines(config(), [m]))
+            self.assertNotIn('sdk_control_edits', generate_control(folder, m).read_text(encoding='utf-8'))
+            for names, args in [([], 'nullptr, false, false'),
+                                (['instrumentScreen'], 'sdk_control_offer_screen, false, false'),
+                                (['instrumentScreen', 'instrumentInput'], 'sdk_control_offer_screen, true, false'),
+                                (['instrumentScreen', 'instrumentInput', 'instrumentMapping'],
+                                 'sdk_control_offer_screen, true, true')]:
+                manifest['experimental'] = ['guardedEdits', *names]
+                opt = replace(m, experimental=machine_features(manifest, m.sdk, m.definition, False))
+                self.assertIn(flag, native.sdk_unit_defines(config(), [opt]))
+                self.assertIn(args + ', sdk_control_edits', generate_control(folder, opt).read_text(encoding='utf-8'))
+
     def test_only_the_machines_record_names_its_track_control_callbacks(self):
         synth = copy.deepcopy(fixture('probesynth'))
         synth.definition['resources']['trackControl'] = {'stateBytes': 8, 'stateAlignment': 4, 'unique': True,
@@ -363,6 +388,10 @@ class TrackControl(unittest.TestCase):
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_instrument_mapping_ownership(self):
         self.run_gui_tick(['-DOPXY_INSTRUMENT_INPUT=1', '-DOPXY_INSTRUMENT_MAPPING=1'])
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_guarded_edits(self):
+        self.run_gui_tick(['-DOPXY_GUARDED_EDITS=1'])
 
     def run_gui_tick(self, flags):
         platform = ROOT / 'sdk/platform/opxy-1.2.1'

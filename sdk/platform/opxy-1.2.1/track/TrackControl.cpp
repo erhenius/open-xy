@@ -78,6 +78,9 @@
 #endif
 #include "Stock.hpp"
 #include "SynthControls.hpp"
+#ifdef OPXY_GUARDED_EDITS
+#include "SynthShift.hpp"
+#endif
 #include "Benchmark.hpp"
 
 namespace {
@@ -488,12 +491,25 @@ Applied* find(u32 track, u32 index) {
     return nullptr;
 }
 
+#ifdef OPXY_GUARDED_EDITS
+} // namespace
+#include "GuardedEdits.inc"
+namespace {
+using opxy::detail::guards;
+#endif
+
 /// @brief Applies the stored writes of the machine on host: in range, not on its own track, in order.
 /// @param host Host operations supplied to the callback.
 void store(u32 host) {
     for (u32 i = 0; i < overlay.stored_count; ++i) {
+#ifdef OPXY_GUARDED_EDITS
+        if (guards.finish(i)) continue;
+#endif
         const control::Entry& e = overlay.stored[i];
         if (e.track >= control::tracks || e.index >= control::track_parameters || e.track == host) continue;
+#ifdef OPXY_GUARDED_EDITS
+        guards.edited(e.track, e.index);
+#endif
         const i32 value = e.value < 0 ? 0 : e.value;
         *at<i32>(stock<u32(u32)>(0x8d587708)(e.track) + 0x3864 + e.index * 4) = value;
         if (lock_holds(e.track, e.index)) continue;
@@ -759,6 +775,9 @@ extern "C" void sdk_param_step_set(u32 project, u32 track, u32 index, i32 value)
 /// @param index Zero-based position in the selected table.
 /// @param value Source value in the caller's representation.
 extern "C" void sdk_param_edit_set(u32 project, u32 track, u32 index, i32 value) {
+#ifdef OPXY_GUARDED_EDITS
+    guards.edited(track, index);
+#endif
     turned_track = track;
     turned_index = index;
     turned_tick = gui_ticks;
@@ -769,6 +788,9 @@ extern "C" void sdk_param_edit_set(u32 project, u32 track, u32 index, i32 value)
 // must not dereference stock's project while deserialization is in progress.
 /// @brief Called by project load/new-project handling before another GUI tick.
 extern "C" void sdk_control_forget() {
+#ifdef OPXY_GUARDED_EDITS
+    guards.forget();
+#endif
 #ifdef OPXY_INSTRUMENT_INPUT
     panel.withdraw();
 #endif
@@ -810,6 +832,9 @@ extern "C" void sdk_gui_tick() {
     // The aux service still keeps a held track's mark while a project loads.
     if (sdk_aux.tick) sdk_aux.tick();
     if (word(kProjectLoading)) {
+#ifdef OPXY_GUARDED_EDITS
+        guards.forget();
+#endif
 #ifdef OPXY_INSTRUMENT_SCREEN
         bindScreen({});
 #endif
@@ -817,6 +842,9 @@ extern "C" void sdk_gui_tick() {
         return;
     }
 
+#ifdef OPXY_GUARDED_EDITS
+    guards.tick();
+#endif
     // A value that differs from the one written is stock's: an edit, a lock or a step.
     // A track now on another pattern drops its overlays; one stock left playing
     // (a song's scene change between patterns of one engine) gives way to the
@@ -868,6 +896,9 @@ extern "C" void sdk_gui_tick() {
         const ControlMachine* m = owner(t);
         const u32 copy = m && !m->unique ? t : 0;
         if (m != hosts[t]) {
+#ifdef OPXY_GUARDED_EDITS
+            guards.withdraw(t);
+#endif
             release_host(t);
             if (turn_track == t) turn_count = 0;
             hosts[t] = m;
@@ -923,7 +954,13 @@ extern "C" void sdk_gui_tick() {
         opxy::track_control::InstrumentScreen registration{};
         collectingScreen = &registration;
 #endif
+#ifdef OPXY_GUARDED_EDITS
+        guards.begin(t);
+#endif
         m->control(copy, &input, &overlay);
+#ifdef OPXY_GUARDED_EDITS
+        guards.collecting = false;
+#endif
 #ifdef OPXY_INSTRUMENT_SCREEN
         collectingScreen = nullptr;
         if (!nextScreen.machine && m->unique && (m->aux & (1u << t)) && m->page &&

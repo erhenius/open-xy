@@ -101,10 +101,21 @@ u32 stock_telemetry(u32 id, u32 value) {
     telemetry25 = value;
     return 1;
 }
+#ifdef OPXY_GUARDED_EDITS
+// Profile geometry with three backed slots per track. The guard checks the allocation count separately.
+u32 allocation[16], filters[16][3], generation;
+u32 third_bases[control::tracks][control::track_parameters];
+u32 selectBlock(u32 track, u32 slot) { return kProjectAt + 0xd7c + track * 0x53f44 + slot * 0x53f4; }
+void (*editScript)(opxy::track_control::GuardedEdits, opxy::track_control::Overlay&);
+#endif
 bool pattern_unavailable;
 u32 stock_track_data(u32 track) {
     if (pattern_unavailable) return 0;
+#ifdef OPXY_GUARDED_EDITS
+    return selectBlock(track, pattern[track]);
+#else
     return kBlocks + (track + pattern[track] * 16) * kBlockBytes;
+#endif
 }
 void stock_param_set(u32 project, u32 track, u32 index, i32 v) {
     require(project == kProject && track < 16 && index < control::track_parameters, "Invalid set");
@@ -272,6 +283,12 @@ void run(u32 copy, const control::Input* input, control::Overlay* overlay) {
         opxy::track_control::Overlay writes{*overlay, sdk_control_offer_screen};
         require(writes.offerInstrumentScreen(request_screen, screen_decision), "Registration rejected");
     }
+#ifdef OPXY_GUARDED_EDITS
+    if (editScript) {
+        opxy::track_control::Overlay writes{*overlay, nullptr, false, false, sdk_control_edits};
+        editScript(writes.edits(), writes);
+    }
+#endif
     seen_shift = input->shift;
     seen_turn_count = input->turn_count;
     for (u32 i = 0; i < input->turn_count; ++i) seen_turns[i] = input->turns[i];
@@ -367,6 +384,19 @@ opxy::platform::Address opxy::platform::host_stock_address(opxy::platform::Addre
     if (address == 0x86bd0080) return reinterpret_cast<Address>(&ticks96);
     if (address == 0x860c9b39) return reinterpret_cast<Address>(&playing[0]);
     if (address == 0x860c9b3a) return reinterpret_cast<Address>(&playing[1]);
+#ifdef OPXY_GUARDED_EDITS
+    if (address == 0x840a0538) return reinterpret_cast<Address>(&generation);
+    for (u32 t = 0; t < 16; ++t) {
+        if (address == selectBlock(t, 16)) return reinterpret_cast<Address>(&allocation[t]);
+        for (u32 slot = 0; slot < 3; ++slot) {
+            const u32 offset = address - selectBlock(t, slot);
+            if (offset == 0x18) return reinterpret_cast<Address>(&engines[t]);
+            if (offset == 0x28) return reinterpret_cast<Address>(&filters[t][slot]);
+            if (offset >= 0x3864 && offset - 0x3864 < sizeof(bases[0]) && t < 8)
+                return reinterpret_cast<Address>(&(slot == 2 ? third_bases : slot ? second_bases : bases)[t][(offset - 0x3864) / 4]);
+        }
+    }
+#endif
     if (address == 0x840a0524) return reinterpret_cast<Address>(&project_word);
     if (address == 0x840a0528) return reinterpret_cast<Address>(&project_loading);
     if (address >= kProjectAt && address < kProjectAt + sizeof(project_bytes))
@@ -695,7 +725,13 @@ static void check_panel() {
 }
 #endif
 
+#ifdef OPXY_GUARDED_EDITS
+#include "guarded_edits.inc"
+#endif
 int main() {
+#ifdef OPXY_GUARDED_EDITS
+    return checkGuardedEdits();
+#endif
     value(0, 1) = 100;
     value(3, 9) = 7;
     plan({{0, 1, 0, 500}});

@@ -83,7 +83,7 @@ DOMAINS = {
     ),
     'track': (
         'AuxBrain.cpp', 'AuxBrain.hpp', 'aux_brain_hooks.s', 'aux_hooks.s', 'AuxMenu.cpp', 'aux_menu_hooks.s',
-        'AuxTracks.cpp', 'InstrumentPanel.hpp', 'track_call.s', 'TrackControl.cpp', 'TrackControl.hpp', 'track_control_hooks.s',
+        'AuxTracks.cpp', 'GuardedEdits.inc', 'InstrumentPanel.hpp', 'track_call.s', 'TrackControl.cpp', 'TrackControl.hpp', 'track_control_hooks.s',
         'TrackControlProject.cpp', 'track_hooks.s',
     ),
 }
