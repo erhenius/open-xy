@@ -41,6 +41,8 @@ struct ControlMachine {
     bool shared_lfo;
     /// This machine subscribes to live input on its selected aux track.
     bool input_notes;
+    /// Length of the machine ID prefix reserved for preset pairs. Zero disables access.
+    u8 preset_prefix = 0;
     /// @brief Firmware machine number in the current selection.
     /// @return Engine in the representation used by auxiliary controller overlays and note routing.
     u32 engine() const { return static_cast<u32>(reinterpret_cast<__UINTPTR_TYPE__>(id)); }

@@ -398,6 +398,44 @@ class TrackControl(unittest.TestCase):
         self.run_gui_tick(['-DOPXY_PERFORMANCE_SOURCES=1', '-DOPXY_PERFORMANCE_MIDI=1',
                            '-DOPXY_PERFORMANCE_PAD=1'])
 
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_preset_storage(self):
+        self.run_gui_tick(['-DOPXY_PRESET_STORAGE=1'])
+        self.run_gui_tick(['-DOPXY_PRESET_STORAGE=1', '-DOPXY_GUARDED_EDITS=1', '-DOPXY_PERFORMANCE_SOURCES=1',
+                           '-DOPXY_PERFORMANCE_MIDI=1', '-DOPXY_PERFORMANCE_PAD=1'])
+
+    def test_preset_storage_opt_in(self):
+        from dataclasses import replace
+        from tooling.adapters.controls import check_track_controls, track_control_row
+        from tooling.machines.features import machine_features
+        manifest = {'experimental': ['presetStorage']}
+        m = fixture('probesynth')
+        control = {'stateBytes': 8, 'stateAlignment': 4, 'unique': True, 'aux': [12], 'savedBytes': 7136}
+        for prefix in ('', 'bad/a', 'AA', False, 'x' * 16):
+            with self.assertRaisesRegex(ValueError, 'presetPrefix'):
+                validate_definition(with_control(m.definition, dict(control, presetPrefix=prefix)), 'synth')
+        for prefix in (None, 'other'):
+            with self.assertRaisesRegex(ValueError, 'presetPrefix'):
+                machine_features(manifest, (2, 0), with_control(m.definition, dict(control, presetPrefix=prefix)), False)
+        definition = with_control(m.definition, dict(control, presetPrefix='probe'))
+        validate_definition(definition, 'synth')
+        for v in [(1, 46), (2, 0)]:
+            with self.assertRaisesRegex(ValueError, 'opt-in'):
+                machine_features({}, v, definition, False)
+        with self.assertRaisesRegex(ValueError, 'unique trackControl'):
+            machine_features(manifest, (2, 0), with_control(definition, {'presetPrefix': 'probe'}), False)
+        opt = replace(m, sdk=(2, 0), definition=definition,
+                      experimental=machine_features(manifest, (2, 0), definition, False))
+        with self.assertRaisesRegex(ValueError, 'unique in the build'):
+            check_track_controls([opt, opt])
+        self.assertIn(', 5}', str(track_control_row(opt)))
+        with tempfile.TemporaryDirectory() as folder:
+            code = generate_control(folder, opt).read_text(encoding='utf-8')
+            self.assertIn('nullptr, false, false, nullptr, nullptr, sdk_control_presets', code)
+            self.assertIn('control_save(states[0], data, 7136)', code)
+            self.assertIn('-DOPXY_PRESET_STORAGE=1', native.sdk_unit_defines(config(), [opt]))
+            self.assertNotIn('-DOPXY_PRESET_STORAGE=1', native.sdk_unit_defines(config(), [m]))
+
     def test_performance_sources_opt_in(self):
         from dataclasses import replace
         from tooling.machines.features import machine_features

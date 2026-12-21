@@ -106,14 +106,22 @@ public:
     /// @param mappingEnabled True only when the adapter also opted into instrumentMapping.
     /// @param edits Optional factory provided only to guardedEdits controllers.
     /// @param performance Optional factory for the performanceSources opt-in.
+    /// @param presets Optional factory for the presetStorage opt-in.
     explicit Overlay(detail::abi::TrackOverlay& raw, void (*offer)(const InstrumentScreen&) = nullptr,
                      bool inputEnabled = false, bool mappingEnabled = false,
                      GuardedEdits (*edits)() = nullptr,
-                     PerformanceSources (*performance)() = nullptr)
+                     PerformanceSources (*performance)() = nullptr,
+                     PresetStorage (*presets)() = nullptr)
         : raw_(raw), offer_(offer), inputEnabled_(inputEnabled), mappingEnabled_(mappingEnabled),
-          edits_(edits), performance_(performance)
+          edits_(edits), performance_(performance), presets_(presets)
     {
     }
+    /// @return Preset operations for this callback. Empty without presetStorage.
+    [[nodiscard]] PresetStorage presets() const
+    {
+        return presets_ ? presets_() : PresetStorage{};
+    }
+
     /// @return The callback-scoped performance inputs, empty without performanceSources.
     [[nodiscard]] PerformanceSources performance() const
     {
@@ -219,6 +227,8 @@ private:
     GuardedEdits (*edits_)();
     /// Optional factory for GUI-side performance inputs.
     PerformanceSources (*performance_)();
+    /// Optional factory for GUI-side preset pairs.
+    PresetStorage (*presets_)();
 };
 } // namespace track_control
 } // namespace v2

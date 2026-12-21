@@ -291,7 +291,7 @@ EFFECT_BUFFER_LIMIT = EFFECT_BUFFER_BYTES
 # A synth's optional GUI-side track control (opxy/track_control.hpp): its state.
 CONTROL_FIELDS = ('stateBytes', 'stateAlignment')
 # Optional: whether only one copy runs, and the data kept with a project.
-CONTROL_OPTIONS = ('unique', 'savedBytes', 'aux', 'sharedLfo', 'inputNotes')
+CONTROL_OPTIONS = ('unique', 'savedBytes', 'aux', 'sharedLfo', 'inputNotes', 'presetPrefix')
 # The most a track control machine keeps with a project (opxy::control::saved_capacity).
 SAVED_CAPACITY = TRACK_SAVED_BYTES
 DISPLAY_FORMATS = ('ratio', 'percent', 'bipolar', 'duration', 'semitones', 'enum', 'division')
@@ -729,6 +729,10 @@ def validate_synth_resources(resources, kind='synth'):
     validate_display(resources['display'], kind)
     if 'trackControl' in resources:
         control = resources['trackControl']
+        if isinstance(control, dict) and 'presetPrefix' in control:
+            prefix = control['presetPrefix']
+            require(isinstance(prefix, str) and re.fullmatch(r'[a-z][a-z0-9_]{0,14}', prefix),
+                    'Invalid trackControl presetPrefix')
         present = tuple(k for k in CONTROL_OPTIONS if isinstance(control, dict) and k in control)
         keys(control, CONTROL_FIELDS + present, 'trackControl')
         require(type(control['stateBytes']) is int and type(control['stateAlignment']) is int and

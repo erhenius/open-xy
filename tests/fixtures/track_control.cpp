@@ -101,15 +101,25 @@ u32 stock_telemetry(u32 id, u32 value) {
     telemetry25 = value;
     return 1;
 }
-#ifdef OPXY_GUARDED_EDITS
+#if defined(OPXY_GUARDED_EDITS) || defined(OPXY_PRESET_STORAGE)
 // Profile geometry with three backed slots per track. The guard checks the allocation count separately.
 u32 allocation[16], filters[16][3], generation;
 u32 third_bases[control::tracks][control::track_parameters];
 u32 selectBlock(u32 track, u32 slot) { return kProjectAt + 0xd7c + track * 0x53f44 + slot * 0x53f4; }
+#ifdef OPXY_GUARDED_EDITS
 void (*editScript)(opxy::track_control::GuardedEdits, opxy::track_control::Overlay&);
 #endif
+#ifdef OPXY_PRESET_STORAGE
+void (*presetScript)(opxy::track_control::PresetStorage);
+#endif
+#endif
 #ifdef OPXY_PERFORMANCE_SOURCES
-u32 hostGeneration, auxTab, stockCCs, stockNumber, stockAmount, stockPads, recorded;
+#if defined(OPXY_GUARDED_EDITS) || defined(OPXY_PRESET_STORAGE)
+u32& hostGeneration = generation;
+#else
+u32 hostGeneration;
+#endif
+u32 auxTab, stockCCs, stockNumber, stockAmount, stockPads, recorded;
 i32 physicalPad, auxSaved[2][8];
 u32 auxMasks[2][128];
 bool armed;
@@ -127,7 +137,7 @@ void stockContact(u32 source, u32 track, i32 pressure, u32 flags) {
 bool pattern_unavailable;
 u32 stock_track_data(u32 track) {
     if (pattern_unavailable) return 0;
-#ifdef OPXY_GUARDED_EDITS
+#if defined(OPXY_GUARDED_EDITS) || defined(OPXY_PRESET_STORAGE)
     return selectBlock(track, pattern[track]);
 #else
     return kBlocks + (track + pattern[track] * 16) * kBlockBytes;
@@ -256,6 +266,12 @@ void reset(u32) { ++resets; }
 void run(u32 copy, const control::Input* input, control::Overlay* overlay) {
     require(copy == 0, "A unique machine's copy is not 0");
     ++runs;
+#ifdef OPXY_PRESET_STORAGE
+    if (presetScript) {
+        opxy::track_control::Overlay out{*overlay,nullptr,false,false,nullptr,nullptr,sdk_control_presets};
+        presetScript(out.presets());
+    }
+#endif
     if (check_stored_read) {
         last_reader = input->read_stored;
         require(last_reader(0, 7, read_value), "Current pattern missing");
@@ -395,7 +411,13 @@ const opxy::platform::ControlMachine* sdk_control_machines = sdk_control_machine
 opxy::u32 sdk_control_machine_count = 4;
 }
 
+#ifdef OPXY_PRESET_STORAGE
+#include "preset_storage.inc"
+#endif
 opxy::platform::Address opxy::platform::host_stock_address(opxy::platform::Address address) {
+#ifdef OPXY_PRESET_STORAGE
+    if (const auto file = preset_test::lookup(address)) return file;
+#endif
 #ifdef OPXY_PERFORMANCE_SOURCES
     if (address == 0x840a0538) return reinterpret_cast<Address>(&hostGeneration);
     if (address == 0x0801eae4) return reinterpret_cast<Address>(&auxTab);
@@ -440,7 +462,7 @@ opxy::platform::Address opxy::platform::host_stock_address(opxy::platform::Addre
     if (address == 0x86bd0080) return reinterpret_cast<Address>(&ticks96);
     if (address == 0x860c9b39) return reinterpret_cast<Address>(&playing[0]);
     if (address == 0x860c9b3a) return reinterpret_cast<Address>(&playing[1]);
-#ifdef OPXY_GUARDED_EDITS
+#if defined(OPXY_GUARDED_EDITS) || defined(OPXY_PRESET_STORAGE)
     if (address == 0x840a0538) return reinterpret_cast<Address>(&generation);
     for (u32 t = 0; t < 16; ++t) {
         if (address == selectBlock(t, 16)) return reinterpret_cast<Address>(&allocation[t]);
@@ -788,6 +810,9 @@ static void check_panel() {
 #include "performance_sources.inc"
 #endif
 int main() {
+#ifdef OPXY_PRESET_STORAGE
+    return preset_test::test();
+#endif
 #ifdef OPXY_PERFORMANCE_SOURCES
     return checkSources();
 #endif

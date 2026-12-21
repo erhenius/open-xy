@@ -11,6 +11,7 @@ LIFECYCLE = {
     'instrumentMapping': 'experimental',
     'guardedEdits': 'experimental',
     'performanceSources': 'experimental',
+    'presetStorage': 'experimental',
     'globalState': 'experimental',
     'ampEnvelope': 'experimental',
     'settled': 'experimental',
@@ -34,12 +35,16 @@ def opt_ins(record, version, supported):
 
 def machine_features(record, version, definition, timed_step):
     names = opt_ins(record, version, EXPERIMENTAL - {'usbHost'})
+    prefix = definition['resources'].get('trackControl', {}).get('presetPrefix')
+    if prefix is not None or 'presetStorage' in names:
+        require('presetStorage' in names and prefix and definition['id'].startswith(prefix),
+                'presetStorage requires SDK 2 opt-in and a presetPrefix from the machine ID')
     if version[0] == 1:
         return names
     resources = definition['resources']
     require('parameterEdit' not in resources, 'SDK 2.x replaces parameterEdit with modelEdit')
     used = {key for key in ('romFloat', 'globalState', 'ampEnvelope') if resources.get(key)}
-    for feature in ('guardedEdits', 'performanceSources'):
+    for feature in ('guardedEdits', 'performanceSources', 'presetStorage'):
         if feature in names:
             control = resources.get('trackControl', {})
             require(control.get('unique') and control.get('aux'),

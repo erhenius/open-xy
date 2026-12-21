@@ -739,6 +739,9 @@ extern "C" i32 sdk_lfo_held_amount(u32 track, u32 index, i32 stock_amount) {
 #ifdef OPXY_PERFORMANCE_SOURCES
 #include "PerformanceSources.inc"
 #endif
+#ifdef OPXY_PRESET_STORAGE
+#include "PresetStorage.inc"
+#endif
 
 // A machine that keeps data with projects is reset here, before control_load, and
 // on arrival only when no load has reset it since startup: its state is the
@@ -795,6 +798,9 @@ extern "C" void sdk_control_forget() {
 #ifdef OPXY_PERFORMANCE_SOURCES
     opxy::detail::performance.forget();
 #endif
+#ifdef OPXY_PRESET_STORAGE
+    opxy::detail::storage.forget();
+#endif
 #ifdef OPXY_GUARDED_EDITS
     guards.forget();
 #endif
@@ -841,6 +847,9 @@ extern "C" void sdk_gui_tick() {
     if (word(kProjectLoading)) {
 #ifdef OPXY_PERFORMANCE_SOURCES
         opxy::detail::performance.forget();
+#endif
+#ifdef OPXY_PRESET_STORAGE
+        opxy::detail::storage.forget();
 #endif
 #ifdef OPXY_GUARDED_EDITS
         guards.forget();
@@ -906,6 +915,9 @@ extern "C" void sdk_gui_tick() {
         const ControlMachine* m = owner(t);
         const u32 copy = m && !m->unique ? t : 0;
         if (m != hosts[t]) {
+#ifdef OPXY_PRESET_STORAGE
+            opxy::detail::storage.withdraw(t);
+#endif
 #ifdef OPXY_GUARDED_EDITS
             guards.withdraw(t);
 #endif
@@ -973,7 +985,13 @@ extern "C" void sdk_gui_tick() {
 #ifdef OPXY_PERFORMANCE_SOURCES
         opxy::detail::performance.begin();
 #endif
+#ifdef OPXY_PRESET_STORAGE
+        opxy::detail::storage.begin(t, *m);
+#endif
         m->control(copy, &input, &overlay);
+#ifdef OPXY_PRESET_STORAGE
+        opxy::detail::storage.token = 0;
+#endif
 #ifdef OPXY_PERFORMANCE_SOURCES
         opxy::detail::performance.finish();
 #endif

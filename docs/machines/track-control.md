@@ -487,3 +487,65 @@ Run the performance and AUX dispatch tests in `tests/test_track_control.py`.
 Host tests simulate stock recording and verify chord delegation. On hardware,
 check recording, playback, release at neutral, and preservation of notes
 and other tracks after the stock erase gesture.
+
+## User preset storage
+
+For an SDK 2 unique AUX controller, opt into `presetStorage` in the
+manifest. Set `resources.trackControl.presetPrefix` to the machine ID or
+an existing prefix of that ID. A prefix is unique in the build. Keep it
+stable across upgrades. The SDK supplies the path and both copy names.
+For example, prefix `probe` and key `{0, "xy", "bin"}` select
+`/fat32/probe-xy-01a.bin` and `/fat32/probe-xy-01b.bin`.
+
+- From the GUI control callback, use
+  [`overlay.presets()`](../../sdk/include/opxy/track_control/PresetStorage.hpp).
+  Call `capture(selection)` when binding a scene. Keep the selection for
+  as long as it remains current. Check `selection.current()` before
+  serializing with the existing `control_save` callback. On load validate
+  the saved data, then compare its public fields with a fresh selection.
+  Use `sameAssignment` to distinguish a song scene change from a new
+  controller or project. An old capture can share the assignment and
+  still fail `current()` after a pattern change.
+  Never serialize a selection object, borrowed service, or edit receipt.
+- Only a deliberate user action should call `scan`. Supply two separate
+  equal buffers, 1 to 8192 bytes each. Check the overall status first.
+  For `Read`, check each copy's status too. A failed read-only open is
+  `Unavailable` and creates nothing. A readable zero-length file is empty.
+- For `Prepare`, the SDK opens missing files for append and requires a
+  successful reopen. Validate versions, sizes and checksums, preserve
+  unrelated data from the newest good copy and call `write` on the other
+  copy. When both files are empty, start with copy zero. Never overwrite
+  the only valid copy or a format you cannot interpret. Only the machine
+  knows which generation to keep.
+- There is one scan and at most one write per controller invocation.
+  The SDK rechecks lengths and 32-bit content fingerprints of both copies
+  and verifies the replacement byte for byte. It keeps no file handles
+  between calls. A failed write can leave a partial or complete new copy.
+  Rescan on the next action. This assumes one writer. Stock does not
+  provide file locking or a durability guarantee through this interface.
+
+All I/O is synchronous on the GUI thread. A successful save reads up to
+five payloads and writes one, plus up to five single-byte length probes.
+No I/O occurs on idle ticks, in audio or sequencer code, or during a draw.
+The stock filesystem determines elapsed time. Measure GUI stalls on target
+before adopting this experimental service. Project data still uses the
+existing `savedBytes` reservation and the companion's section budget.
+
+The 32-bit x86 host comparison of `TrackControl.cpp` with GCC C++17
+(`-m32 -Os -ffreestanding -fno-exceptions -fno-rtti`) produced these
+object sizes in bytes. BSS includes padding. The disabled object matched
+the previous branch byte for byte.
+
+| Services | Text | Data | BSS |
+| --- | ---: | ---: | ---: |
+| Baseline | 7,053 | 12 | 13,600 |
+| Presets | 11,589 | 12 | 13,856 |
+| Screen, input, mapping, edits and performance | 20,466 | 560 | 22,656 |
+| All six | 25,053 | 560 | 22,912 |
+
+The disabled service does no work. When enabled without a request, the
+GUI checks eligibility and starts and expires the callback token. A
+selection check covers one AUX and eight instrument patterns. Each has
+at most 16 slots. Each instrument row lookup scans at most the registered
+synth control table. Blackfin size and worst-case callback time still
+require target measurement.

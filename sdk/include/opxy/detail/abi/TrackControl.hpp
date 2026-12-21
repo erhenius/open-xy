@@ -5,6 +5,10 @@
 #include <opxy/track_control/InstrumentScreen.hpp>
 #include <opxy/track_control/GuardedEdits.hpp>
 #include <opxy/track_control/PerformanceSources.hpp>
+#include <opxy/track_control/PresetStorage.hpp>
+
+/// @return Preset access for the current opted-in GUI callback.
+opxy::track_control::PresetStorage sdk_control_presets();
 
 /// @return Access to the current GUI callback's AUX controls for an opted-in adapter.
 opxy::track_control::PerformanceSources sdk_control_performance();

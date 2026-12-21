@@ -91,6 +91,8 @@ def sdk_unit_defines(profile, machines):
         defines += ('-DOPXY_INSTRUMENT_SCREEN=1',)
     if any('instrumentInput' in getattr(m, 'experimental', ()) for m in machines):
         defines += ('-DOPXY_INSTRUMENT_INPUT=1',)
+    if any('presetStorage' in getattr(m, 'experimental', ()) for m in machines):
+        defines += ('-DOPXY_PRESET_STORAGE=1',)
     if any('performanceSources' in getattr(m, 'experimental', ()) for m in machines):
         defines += ('-DOPXY_PERFORMANCE_SOURCES=1',)
         # Development-only routes. The local platform verifier authenticates both inputs.
