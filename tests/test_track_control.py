@@ -393,6 +393,42 @@ class TrackControl(unittest.TestCase):
     def test_guarded_edits(self):
         self.run_gui_tick(['-DOPXY_GUARDED_EDITS=1'])
 
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_performance_sources(self):
+        self.run_gui_tick(['-DOPXY_PERFORMANCE_SOURCES=1', '-DOPXY_PERFORMANCE_MIDI=1',
+                           '-DOPXY_PERFORMANCE_PAD=1'])
+
+    def test_performance_sources_opt_in(self):
+        from dataclasses import replace
+        from tooling.machines.features import machine_features
+        manifest = {'experimental': ['performanceSources']}
+        m = fixture('probesynth')
+        with self.assertRaisesRegex(ValueError, 'unique trackControl'):
+            machine_features(manifest, (2, 0), m.definition, False)
+        with self.assertRaisesRegex(ValueError, 'SDK 2'):
+            machine_features(manifest, (1, 46), m.definition, False)
+        m = replace(m, sdk=(2, 0), definition=with_control(m.definition, {
+            'stateBytes': 8, 'stateAlignment': 4, 'unique': True, 'aux': [12]}))
+        flag = '-DOPXY_PERFORMANCE_'
+        profile = config()
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertNotIn('sdk_control_performance', generate_control(folder, m).read_text(encoding='utf-8'))
+            self.assertNotIn(flag+'SOURCES=1', native.sdk_unit_defines(profile, [m]))
+            for extras, args in [([], 'nullptr, false, false, nullptr'),
+                                 (['guardedEdits', 'instrumentScreen', 'instrumentInput', 'instrumentMapping'],
+                                  'sdk_control_offer_screen, true, true, sdk_control_edits')]:
+                manifest['experimental'] = ['performanceSources', *extras]
+                opt = replace(m, experimental=machine_features(manifest, m.sdk, m.definition, False))
+                code = generate_control(folder, opt).read_text(encoding='utf-8')
+                self.assertIn(args + ', sdk_control_performance', code)
+                flags = native.sdk_unit_defines(profile, [opt])
+                self.assertIn(flag+'SOURCES=1', flags)
+                self.assertNotIn(flag+'PAD=1', flags)
+                self.assertNotIn(flag+'MIDI=1', flags)
+                for symbol, route in [('sdk_aux_midi_control', 'MIDI'), ('sdk_aux_pitch_contact', 'PAD')]:
+                    dev = dict(profile, patches=[*profile['patches'], {'symbol': symbol}])
+                    self.assertIn(flag+route+'=1', native.sdk_unit_defines(dev, [opt]))
+
     def run_gui_tick(self, flags):
         platform = ROOT / 'sdk/platform/opxy-1.2.1'
         with tempfile.TemporaryDirectory(prefix='track-control-') as directory:
@@ -422,8 +458,9 @@ class TrackControl(unittest.TestCase):
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_real_aux_and_instrument_page_dispatch(self):
         platform = ROOT / 'sdk/platform/opxy-1.2.1'
-        for unit in ('synth_pages', 'aux_tracks'):
-            with self.subTest(unit=unit), tempfile.TemporaryDirectory(prefix='page-dispatch-') as directory:
+        for unit, flags in [('synth_pages', []), ('aux_tracks', []),
+                            ('aux_tracks', ['-DOPXY_PERFORMANCE_SOURCES=1'])]:
+            with self.subTest(unit=unit, flags=flags), tempfile.TemporaryDirectory(prefix='page-dispatch-') as directory:
                 folder = Path(directory)
                 stock = (platform / platform_files.relative('Stock.hpp')).read_text(encoding='utf-8')
                 stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
@@ -438,7 +475,7 @@ class TrackControl(unittest.TestCase):
                 hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
                 result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
                     '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
-                    str(ROOT / 'tests/fixtures' / (unit + '.cpp')), '-o', str(binary)],
+                    *flags, str(ROOT / 'tests/fixtures' / (unit + '.cpp')), '-o', str(binary)],
                     capture_output=True, text=True, timeout=120, **hidden)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30, **hidden)

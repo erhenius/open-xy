@@ -97,6 +97,19 @@ extern const opxy::platform::ControlMachine* sdk_control_machines __asm__("sdk_c
 /// @return Linker-supplied address for auxiliary controller overlays and note routing.
 extern opxy::u32 sdk_control_machine_count __asm__("sdk_control_machine_count");
 void sdk_gui_tick() __asm__("sdk_gui_tick");
+#ifdef OPXY_PERFORMANCE_SOURCES
+/// @brief Route a physical key before stock page dispatch.
+/// @param track Zero-based AUX index.
+/// @param key Stock key code.
+/// @return 0 for ordinary SDK dispatch, 1 for machine, 2 for a stock chord.
+opxy::u32 sdk_performance_key(opxy::u32 track, opxy::u32 key);
+/// @brief Capture encoder movement before the ordinary parameter editor.
+/// @param track Zero-based AUX index.
+/// @param encoder Physical position, zero through three.
+/// @param event Borrowed movement data.
+/// @return True when the AUX machine owns this turn.
+bool sdk_performance_turn(opxy::u32 track, opxy::u32 encoder, const opxy::i32* event);
+#endif
 // A project replacement invalidates transient edits/overlays without touching stock's buffers.
 void sdk_control_forget() __asm__("sdk_control_forget");
 /// @return Linker-supplied address for auxiliary controller overlays and note routing.

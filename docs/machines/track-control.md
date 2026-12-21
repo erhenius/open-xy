@@ -440,3 +440,50 @@ bool bypass(opxy::track_control::Overlay& overlay)
   A replacement with identical metadata and value entirely between
   observations can escape detection. Test switching, locks and BYPASS on
   hardware before release.
+
+## Performance sources and recording
+
+A unique SDK 2 controller on external CV (AUX track 12) can declare
+`"experimental": ["performanceSources"]`. In `control`, call
+[`overlay.performance()`](../../sdk/include/opxy/track_control/PerformanceSources.hpp)
+to borrow the GUI interface for that invocation. Renew each input every
+tick. Nothing is retained in project data.
+
+- Call `gestures()` once per tick to claim the next interval and read
+  signed movement, separate plain and shifted totals, clicks and repeats.
+  Positions follow the physical encoders before alternate mapping. Each
+  sum saturates independently to signed 16 bits. Use this in place of
+  `captureTurns` for the AUX panel. Module changes cancel pending gestures.
+- Call `edit(encoder, value)` only for a changed target from that encoder.
+  An M1 turn authorizes one submission per position in the same callback.
+  A click, page switch, selection change, mute, replacement or project
+  load cancels the edit. The SDK updates the saved AUX word and calls
+  the stock parameter editor once. Stock decides when to record.
+  BAR + M2 passes through to stock for the pattern's normal lock erase.
+- `lane(encoder)` gives the displayed value, presence of any lock on
+  that primary parameter across 128 steps, and the shared LFO target.
+  The latter needs `sharedLfo` and tagged telemetry. Lock presence
+  alone does not indicate the current step is locked.
+- `midi(cc)` selects one routed parameter CC (12–47) and takes the
+  latest matching value once. Zero is a valid value. Call it even during
+  BYPASS to discard movement. The device routes MIDI channels to tracks
+  before this service runs. Other tracks and CCs keep stock behaviour.
+- `pad(true)` requests pressure. A contact already held stays with
+  stock until neutral. `pad(false)` returns ownership after release.
+  While waiting, pressure is unavailable. Releasing, muting or replacing
+  a controller during a held press cannot transfer part of the gesture.
+- Handle BYPASS and competing inputs in the machine. MIDI, pressure,
+  playback, HUD turns and the LFO never issue physical edit permissions.
+  Do not substitute their values for a simultaneous physical turn.
+
+The base SDK profile supplies the AUX editor and lane data. MIDI and
+pressure return empty or unowned without the corresponding verified
+[local platform extension](../extensions.md#local-platform-extensions)
+routes `sdk_aux_midi_control` and `sdk_aux_pitch_contact`. These are
+development inputs for OS 1.2.1. They need a matched stock OS and cannot
+ship in a catalog machine until the SDK adopts the dispatchers.
+
+Run the performance and AUX dispatch tests in `tests/test_track_control.py`.
+Host tests simulate stock recording and verify chord delegation. On hardware,
+check recording, playback, release at neutral, and preservation of notes
+and other tracks after the stock erase gesture.

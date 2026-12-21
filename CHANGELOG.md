@@ -13,6 +13,9 @@
 - Add experimental [guarded parameter edits](docs/machines/track-control.md#guarded-parameter-edits)
   with `guardedEdits`. A unique AUX controller can confirm a saved edit and
   restore its original value while preserving manual edits to other fields.
+- Add [performance sources and recording](docs/machines/track-control.md#performance-sources-and-recording)
+  with `performanceSources`. Physical AUX turns can reach stock recording
+  once. MIDI and pressure use optional local development providers.
 - Select the new contract per machine. Existing machines can share the same build.
 - Define mappings, units, captions and display budgets in schema 2. Generated
   headers supply parameter IDs, descriptors and the display frame.

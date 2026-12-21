@@ -108,6 +108,22 @@ u32 third_bases[control::tracks][control::track_parameters];
 u32 selectBlock(u32 track, u32 slot) { return kProjectAt + 0xd7c + track * 0x53f44 + slot * 0x53f4; }
 void (*editScript)(opxy::track_control::GuardedEdits, opxy::track_control::Overlay&);
 #endif
+#ifdef OPXY_PERFORMANCE_SOURCES
+u32 hostGeneration, auxTab, stockCCs, stockNumber, stockAmount, stockPads, recorded;
+i32 physicalPad, auxSaved[2][8];
+u32 auxMasks[2][128];
+bool armed;
+void (*performanceScript)(opxy::track_control::PerformanceSources);
+void stockCC(u32, u32 number, u32 amount) {
+    ++stockCCs;
+    stockNumber = number;
+    stockAmount = amount;
+}
+void stockContact(u32 source, u32 track, i32 pressure, u32 flags) {
+    require(source == 9 && track == 2 && pressure == physicalPad && flags == 17, "Pad forwarding");
+    ++stockPads;
+}
+#endif
 bool pattern_unavailable;
 u32 stock_track_data(u32 track) {
     if (pattern_unavailable) return 0;
@@ -120,6 +136,16 @@ u32 stock_track_data(u32 track) {
 void stock_param_set(u32 project, u32 track, u32 index, i32 v) {
     require(project == kProject && track < 16 && index < control::track_parameters, "Invalid set");
     ++sets;
+#ifdef OPXY_PERFORMANCE_SOURCES
+    if (track == 11) {
+        require(index < 8 && auxSaved[pattern[11]][index] == v, "AUX storage before setter");
+        value(track,index) = v;
+        if (armed && playing[0]) {
+            ++recorded;
+            auxMasks[pattern[11]][0] |= 1u << index;
+        }
+    }
+#endif
     if (track >= control::tracks) return;
     (pattern[track] ? second_bases : bases)[track][index] = static_cast<u32>(v < 0 ? 0 : v);
     value(track, index) = v < 0 ? 0 : v;
@@ -266,6 +292,12 @@ void run(u32 copy, const control::Input* input, control::Overlay* overlay) {
     overlay->own_turns = own_turns;
     require(overlay->input_route == 0, "Input route not cleared");
     overlay->input_route = route_choice;
+#ifdef OPXY_PERFORMANCE_SOURCES
+    if (performanceScript) {
+        opxy::track_control::Overlay out{*overlay,nullptr,false,false,nullptr,sdk_control_performance};
+        performanceScript(out.performance());
+    }
+#endif
 #ifdef OPXY_INSTRUMENT_INPUT
     if (register_input) {
         opxy::track_control::InstrumentInput hooks{claim, receive, cancel_panel, hide_track_menu};
@@ -325,7 +357,12 @@ void (*sdk_control_activity)(opxy::u32, opxy::u32, opxy::u32, bool) = nullptr;
 void sdk_synth_pages() { ++page_checks; }
 u32 page_key;
 void sdk_synth_queue_page_key(u32, u32 key) { page_key = key; }
-u32 sdk_synth_page_key(u32 track) { return track == 2 ? page_key : 0; }
+u32 sdk_synth_page_key(u32 track) {
+#ifdef OPXY_PERFORMANCE_SOURCES
+    if (track == 11) return page_key;
+#endif
+    return track == 2 ? page_key : 0;
+}
 // The turn hooks' pointer (SynthControls.cpp), which the GUI tick fills in.
 bool (*sdk_control_turn)(u32, u32, const i32*) = nullptr;
 opxy::u32 sdk_benchmark_cycles() { return cycles; }
@@ -345,7 +382,11 @@ static const opxy::platform::ControlMachine sdk_control_machines_rows[] = {
     {reinterpret_cast<const char*>(40), ready, reset, run, nullptr, 0, nullptr, nullptr, true, 0, nullptr, {}, true, false},
     {reinterpret_cast<const char*>(41), ready, reset_other, run_other, nullptr, 0, nullptr, nullptr, false, 0, nullptr, {}, false, false},
     {reinterpret_cast<const char*>(42), ready, reset, run, nullptr, 4, keep_save, keep_load, true, 1u << 11,
+#ifdef OPXY_PERFORMANCE_SOURCES
+     reinterpret_cast<const char*>(hud_page), {}, true, true},
+#else
      reinterpret_cast<const char*>(hud_page), {}, false, true},
+#endif
     // A second synthetic AUX slot exercises deterministic arbitration.
     {reinterpret_cast<const char*>(43), ready, reset, run, nullptr, 0, nullptr, nullptr, true, 1u << 10,
      reinterpret_cast<const char*>(other_hud), {}, false, false},
@@ -355,6 +396,21 @@ opxy::u32 sdk_control_machine_count = 4;
 }
 
 opxy::platform::Address opxy::platform::host_stock_address(opxy::platform::Address address) {
+#ifdef OPXY_PERFORMANCE_SOURCES
+    if (address == 0x840a0538) return reinterpret_cast<Address>(&hostGeneration);
+    if (address == 0x0801eae4) return reinterpret_cast<Address>(&auxTab);
+    if (address == 0x840ab680) return reinterpret_cast<Address>(&physicalPad);
+    if (address == 0x8d58e5ce) return reinterpret_cast<Address>(&stockCC);
+    if (address == 0x8d5974e0) return reinterpret_cast<Address>(&stockContact);
+    for (u32 slot=0; slot<2; ++slot) {
+        const auto offset = address - kBlocks - (11+16*slot)*kBlockBytes;
+        if (offset >= 0x2c58 && offset < 0x3058)
+            return reinterpret_cast<Address>(&auxMasks[slot][(offset-0x2c58)/8]);
+        if (offset >= 0x3864 && offset < 0x3884)
+            return reinterpret_cast<Address>(&auxSaved[slot][(offset-0x3864)/4]);
+        if (offset == 0x24) return reinterpret_cast<Address>(&cv_lfo_on);
+    }
+#endif
     if (address == 0x8c0944b0) return reinterpret_cast<Address>(&stock_controller);
     if (address == 0x8d5b7d7c) return reinterpret_cast<Address>(&stock_key);
 #ifdef OPXY_INSTRUMENT_INPUT
@@ -728,7 +784,13 @@ static void check_panel() {
 #ifdef OPXY_GUARDED_EDITS
 #include "guarded_edits.inc"
 #endif
+#ifdef OPXY_PERFORMANCE_SOURCES
+#include "performance_sources.inc"
+#endif
 int main() {
+#ifdef OPXY_PERFORMANCE_SOURCES
+    return checkSources();
+#endif
 #ifdef OPXY_GUARDED_EDITS
     return checkGuardedEdits();
 #endif

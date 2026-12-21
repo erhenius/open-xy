@@ -27,6 +27,7 @@ Use distinct names and include only features the code actually needs.
 | `instrumentInput` | [Claim keys and encoder turns on the selected instrument display](machines/track-control.md#instrument-panel-ownership) |
 | `instrumentMapping` | [Read the M1 layout and switch banks on an owned click](machines/track-control.md#m1-parameter-mapping) |
 | `guardedEdits` | [Confirm a stored parameter change and conditionally restore it](machines/track-control.md#guarded-parameter-edits) |
+| `performanceSources` | [Read AUX movement and submit physical edits for recording](machines/track-control.md#performance-sources-and-recording) |
 | `globalState` | Player storage shared across projects |
 | `ampEnvelope` | Drum kit amplitude envelope resource |
 | `settled` | Voice idle detection callback |

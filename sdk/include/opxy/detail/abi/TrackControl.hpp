@@ -4,6 +4,10 @@
 #include <opxy/core/Types.hpp>
 #include <opxy/track_control/InstrumentScreen.hpp>
 #include <opxy/track_control/GuardedEdits.hpp>
+#include <opxy/track_control/PerformanceSources.hpp>
+
+/// @return Access to the current GUI callback's AUX controls for an opted-in adapter.
+opxy::track_control::PerformanceSources sdk_control_performance();
 
 /// @return A callback-scoped editor for an opted-in SDK 2 adapter.
 opxy::track_control::GuardedEdits sdk_control_edits();

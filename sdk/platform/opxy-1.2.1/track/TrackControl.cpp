@@ -736,6 +736,10 @@ extern "C" i32 sdk_lfo_held_amount(u32 track, u32 index, i32 stock_amount) {
     return static_cast<i32>(held << 16);
 }
 
+#ifdef OPXY_PERFORMANCE_SOURCES
+#include "PerformanceSources.inc"
+#endif
+
 // A machine that keeps data with projects is reset here, before control_load, and
 // on arrival only when no load has reset it since startup: its state is the
 // project's, through every pattern change. By table index (at most 31, the chooser's).
@@ -788,6 +792,9 @@ extern "C" void sdk_param_edit_set(u32 project, u32 track, u32 index, i32 value)
 // must not dereference stock's project while deserialization is in progress.
 /// @brief Called by project load/new-project handling before another GUI tick.
 extern "C" void sdk_control_forget() {
+#ifdef OPXY_PERFORMANCE_SOURCES
+    opxy::detail::performance.forget();
+#endif
 #ifdef OPXY_GUARDED_EDITS
     guards.forget();
 #endif
@@ -832,6 +839,9 @@ extern "C" void sdk_gui_tick() {
     // The aux service still keeps a held track's mark while a project loads.
     if (sdk_aux.tick) sdk_aux.tick();
     if (word(kProjectLoading)) {
+#ifdef OPXY_PERFORMANCE_SOURCES
+        opxy::detail::performance.forget();
+#endif
 #ifdef OPXY_GUARDED_EDITS
         guards.forget();
 #endif
@@ -899,6 +909,9 @@ extern "C" void sdk_gui_tick() {
 #ifdef OPXY_GUARDED_EDITS
             guards.withdraw(t);
 #endif
+#ifdef OPXY_PERFORMANCE_SOURCES
+            if (t == kHeldTrack) opxy::detail::performance.forget();
+#endif
             release_host(t);
             if (turn_track == t) turn_count = 0;
             hosts[t] = m;
@@ -957,7 +970,13 @@ extern "C" void sdk_gui_tick() {
 #ifdef OPXY_GUARDED_EDITS
         guards.begin(t);
 #endif
+#ifdef OPXY_PERFORMANCE_SOURCES
+        opxy::detail::performance.begin();
+#endif
         m->control(copy, &input, &overlay);
+#ifdef OPXY_PERFORMANCE_SOURCES
+        opxy::detail::performance.finish();
+#endif
 #ifdef OPXY_GUARDED_EDITS
         guards.collecting = false;
 #endif

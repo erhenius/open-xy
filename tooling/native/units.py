@@ -91,6 +91,14 @@ def sdk_unit_defines(profile, machines):
         defines += ('-DOPXY_INSTRUMENT_SCREEN=1',)
     if any('instrumentInput' in getattr(m, 'experimental', ()) for m in machines):
         defines += ('-DOPXY_INSTRUMENT_INPUT=1',)
+    if any('performanceSources' in getattr(m, 'experimental', ()) for m in machines):
+        defines += ('-DOPXY_PERFORMANCE_SOURCES=1',)
+        # Development-only routes. The local platform verifier authenticates both inputs.
+        symbols = {patch.get('symbol') for patch in profile.get('patches', ())}
+        if 'sdk_aux_midi_control' in symbols:
+            defines += ('-DOPXY_PERFORMANCE_MIDI=1',)
+        if 'sdk_aux_pitch_contact' in symbols:
+            defines += ('-DOPXY_PERFORMANCE_PAD=1',)
     if any('guardedEdits' in getattr(m, 'experimental', ()) for m in machines):
         defines += ('-DOPXY_GUARDED_EDITS=1',)
     if any('instrumentMapping' in getattr(m, 'experimental', ()) for m in machines):

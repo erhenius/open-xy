@@ -194,15 +194,15 @@ def generate_control(directory, m):
     copies = 1 if control.get('unique') else 16  # a copy per track, aux tracks included
     v2 = m.sdk[0] == 2
     features = m.experimental if v2 else ()
-    guarded = 'guardedEdits' in features
-    offer = ''
-    if guarded or 'instrumentScreen' in features:
-        offer += ', sdk_control_offer_screen' if 'instrumentScreen' in features else ', nullptr'
-    for name in ('instrumentInput', 'instrumentMapping'):
-        if guarded or name in features:
-            offer += ', true' if name in features else ', false'
-    if guarded:
-        offer += ', sdk_control_edits'
+    # Keep positional defaults for omitted services when a later service is present.
+    args = [('instrumentScreen', 'sdk_control_offer_screen', 'nullptr'),
+            ('instrumentInput', 'true', 'false'),
+            ('instrumentMapping', 'true', 'false'),
+            ('guardedEdits', 'sdk_control_edits', 'nullptr'),
+            ('performanceSources', 'sdk_control_performance', 'nullptr')]
+    while args and args[-1][0] not in features:
+        args.pop()
+    offer = ''.join(', ' + (on if name in features else off) for name, on, off in args)
     source = render('track_control',
         PREPARE=f'    opxy::track_control::Overlay writes{{*overlay{offer}}};\n' if v2 else '',
         ARGUMENTS='opxy::track_control::Input{*input}, writes' if v2 else '*input, *overlay',
