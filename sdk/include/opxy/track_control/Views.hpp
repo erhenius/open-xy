@@ -107,9 +107,9 @@ public:
     /// @param edits Optional factory provided only to guardedEdits controllers.
     /// @param performance Optional factory for the performanceSources opt-in.
     /// @param presets Optional factory for the presetStorage opt-in.
-    explicit Overlay(detail::abi::TrackOverlay& raw, void (*offer)(const InstrumentScreen&) = nullptr,
-                     bool inputEnabled = false, bool mappingEnabled = false,
-                     GuardedEdits (*edits)() = nullptr,
+    explicit Overlay(detail::abi::TrackOverlay& raw,
+                     void (*offer)(const InstrumentScreen&) = nullptr, bool inputEnabled = false,
+                     bool mappingEnabled = false, GuardedEdits (*edits)() = nullptr,
                      PerformanceSources (*performance)() = nullptr,
                      PresetStorage (*presets)() = nullptr)
         : raw_(raw), offer_(offer), inputEnabled_(inputEnabled), mappingEnabled_(mappingEnabled),
@@ -131,7 +131,11 @@ public:
     /// @return The guarded editor for this callback. Empty without the guardedEdits opt-in.
     [[nodiscard]] GuardedEdits edits() const
     {
-        return edits_ ? edits_() : GuardedEdits{};
+        auto result = edits_ ? edits_() : GuardedEdits{};
+        if (!mappingEnabled_) {
+            result.layout_ = nullptr;
+        }
+        return result;
     }
 
     /// @brief Queue an instrument word overlay for the current tick.
@@ -202,7 +206,8 @@ public:
     {
         if (!inputEnabled_ || !offer_ || !request || !selected || !input.claim || !input.receive ||
             !input.cancel || (input.layout && !mappingEnabled_) ||
-            (input.bankButton && (!input.layout || static_cast<u32>(input.bankButton.value()) >= 4))) {
+            (input.bankButton &&
+             (!input.layout || static_cast<u32>(input.bankButton.value()) >= 4))) {
             return false;
         }
         offer_({request, selected, input});

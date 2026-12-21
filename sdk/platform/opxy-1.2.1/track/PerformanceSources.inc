@@ -164,6 +164,7 @@ struct PerformanceAccess {
             const u32 bit = 1u << (key - 10);
             pending.repeated |= pending.clicks & bit;
             pending.clicks |= bit;
+            if (platform::shift_held()) pending.modifiedClicks |= bit;
         }
         return 1;
     }

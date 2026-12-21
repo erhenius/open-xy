@@ -25,7 +25,10 @@ void opxy::platform::instrumentLayout(u32 track, bool toggle, track_control::Ins
     out.track = hardware::InstrumentTrack::fromNumber(track + 1).value();
     out.hasAlternates = true;
     out.secondBank = second;
-    for (u32 i = 0; i < 4; ++i) out.positions[i].visible = hardware::TrackWord::fromIndex(i + (second ? 4 : 0));
+    for (u32 i = 0; i < 4; ++i) {
+        const auto a = hardware::TrackWord::fromIndex(i), b = hardware::TrackWord::fromIndex(i+4);
+        out.positions[i] = {a, b, second ? b : a};
+    }
 }
 #endif
 
@@ -334,6 +337,8 @@ void run(u32 copy, const control::Input* input, control::Overlay* overlay) {
 #ifdef OPXY_GUARDED_EDITS
     if (editScript) {
         opxy::track_control::Overlay writes{*overlay, nullptr, false, false, sdk_control_edits};
+        require(!writes.edits().layout(InstrumentTrack::fromNumber(1).value()),
+                "Background layout available without mapping opt-in");
         editScript(writes.edits(), writes);
     }
 #endif
@@ -425,7 +430,12 @@ opxy::platform::Address opxy::platform::host_stock_address(opxy::platform::Addre
     if (address == 0x8d58e5ce) return reinterpret_cast<Address>(&stockCC);
     if (address == 0x8d5974e0) return reinterpret_cast<Address>(&stockContact);
     for (u32 slot=0; slot<2; ++slot) {
+        // The combined services use the guarded fixture's project-relative AUX slots.
+#if defined(OPXY_GUARDED_EDITS) || defined(OPXY_PRESET_STORAGE)
+        const auto offset = address - selectBlock(11,slot);
+#else
         const auto offset = address - kBlocks - (11+16*slot)*kBlockBytes;
+#endif
         if (offset >= 0x2c58 && offset < 0x3058)
             return reinterpret_cast<Address>(&auxMasks[slot][(offset-0x2c58)/8]);
         if (offset >= 0x3864 && offset < 0x3884)
@@ -490,6 +500,7 @@ opxy::platform::Address opxy::platform::host_stock_address(opxy::platform::Addre
         if (track < control::tracks && at < sizeof(bases[0]))
             return reinterpret_cast<Address>(&(block >= 16 ? second_bases : bases)[track][at / 4]);
     }
+    std::fprintf(stderr, "Unmapped host fixture address %lx\n", static_cast<unsigned long>(address));
     std::abort();
 }
 

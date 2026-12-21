@@ -3,6 +3,7 @@
 #pragma once
 #include <opxy/hardware/Track.hpp>
 #include <opxy/hardware/TrackParameter.hpp>
+#include <opxy/track_control/InstrumentLayout.hpp>
 
 namespace opxy {
 namespace detail {
@@ -48,6 +49,15 @@ public:
                track_ == other.track_ && slot_ == other.slot_;
     }
 
+    /// @param other Another read or successful edit, possibly in a different scene.
+    /// @return True for the same pattern field, value and tracked edit revision.
+    /// A matching value alone cannot detect an intervening edit and undo.
+    constexpr bool sameRevision(const StoredEdit& other) const
+    {
+        return samePattern(other) && field_ == other.field_ && revision_ == other.revision_ &&
+               value_ == other.value_;
+    }
+
 private:
     friend struct opxy::detail::EditAccess;
     u32 assignment_{}; ///< Continuous controller and project lifetime.
@@ -74,6 +84,24 @@ using EditResult = void (*)(u32 tag, bool applied, const StoredEdit& result);
 /// Reads and submissions are bounded and allocation-free.
 class GuardedEdits {
 public:
+    /// @param track Instrument whose mapping is needed, including a background route.
+    /// @return A copy without changing the visible bank. Requires instrumentMapping.
+    [[nodiscard]] core::Optional<InstrumentLayout> layout(hardware::InstrumentTrack track) const
+    {
+        InstrumentLayout view{};
+        if (layout_ && layout_(frame_, track.number() - 1, view)) {
+            return core::Optional<InstrumentLayout>{view};
+        }
+        return {};
+    }
+
+    /// @param track Instrument being considered for a write or restore.
+    /// @return Muted state, absent outside the originating callback. A write still rechecks.
+    [[nodiscard]] core::Optional<bool> isMuted(hardware::InstrumentTrack track) const
+    {
+        return muted_ ? muted_(frame_, track.number() - 1) : core::Optional<bool>{};
+    }
+
     /// @param track Instrument to read.
     /// @param word Ordinary instrument word, excluding SDK-owned words.
     /// @return A coherent saved value, empty if the context or word is unavailable.
@@ -124,7 +152,12 @@ public:
 
 private:
     friend struct opxy::detail::EditAccess;
+    friend class Overlay;
     static constexpr u32 kFirstShift = 36; ///< Logical field indices follow the ordinary words.
+    /// Query the instrument mapping without changing banks.
+    bool (*layout_)(u32, u32, InstrumentLayout&){};
+    /// Read mute state for the current callback.
+    core::Optional<bool> (*muted_)(u32, u32){};
     /// Retire one outstanding restore right.
     bool (*keep_)(u32, const StoredEdit&){};
     u32 frame_{}; ///< Expires as soon as the control callback returns.

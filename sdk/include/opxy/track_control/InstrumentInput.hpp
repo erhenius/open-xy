@@ -56,6 +56,7 @@ struct InstrumentInput {
     Layout layout{};          ///< Request mapping and per-turn targets with instrumentMapping.
     core::Optional<hardware::Encoder>
         bankButton{}; ///< Optional unshifted click to switch both banks.
+    Cancel dismiss{}; ///< Instrument was pressed. Clear a latch without requesting a screen.
 };
 } // namespace track_control
 } // namespace v2

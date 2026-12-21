@@ -398,6 +398,8 @@ void offerScreen(u32 selected, InstrumentOffer& offer) {
 #ifdef OPXY_INSTRUMENT_INPUT
     const auto& inputHooks = activeScreen.hooks.input;
     if (inputHooks.claim) offer.selected = decidePanel;
+    // Instrument also clears a latch from M4, which cannot itself present a HUD.
+    if (inputHooks.claim && inputHooks.dismiss && stock<u32(u32)>(0x8d5b7d7c)(2)) inputHooks.dismiss();
 #endif
     if (track >= control::tracks) return;
     offer.track = opxy::hardware::InstrumentTrack::fromNumber(track + 1);
@@ -447,6 +449,7 @@ void bindScreen(const ScreenProvider& next) {
 #endif
         previous.claim == incoming.claim && previous.receive == incoming.receive &&
         previous.cancel == incoming.cancel && previous.hideTrackMenu == incoming.hideTrackMenu &&
+        previous.dismiss == incoming.dismiss &&
 #endif
         activeScreen.hooks.request == next.hooks.request && activeScreen.hooks.selected == next.hooks.selected) return;
 #ifdef OPXY_INSTRUMENT_INPUT

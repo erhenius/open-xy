@@ -13,11 +13,12 @@ inline namespace v2 {
 namespace track_control {
 /// Physical AUX gestures accumulated since the last GUI callback.
 struct AuxGestures {
-    u32 clicks{};      ///< One bit per encoder, K1 in the low bit.
-    u32 repeated{};    ///< Pressed more than once in the same interval.
-    i32 turns[4]{};    ///< Signed movement at each physical position, saturated to 16 bits.
-    i32 plain[4]{};    ///< Movement received without Shift.
-    i32 modified[4]{}; ///< Movement received with Shift.
+    u32 clicks{};         ///< One bit per encoder, K1 in the low bit.
+    u32 repeated{};       ///< Pressed more than once in the same interval.
+    i32 turns[4]{};       ///< Signed movement at each physical position, saturated to 16 bits.
+    i32 plain[4]{};       ///< Movement received without Shift.
+    i32 modified[4]{};    ///< Movement received with Shift.
+    u32 modifiedClicks{}; ///< Clicks made with Shift down, even if released before the callback.
 };
 
 /// Read-only state of a primary AUX control.

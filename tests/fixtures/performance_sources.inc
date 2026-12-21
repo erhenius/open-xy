@@ -166,6 +166,14 @@ int checkSources() {
     TEST_SOURCE(turnK4() && sdk_performance_key(11,13)==1 && sdk_performance_key(11,13)==1);
     sdk_gui_tick();
     TEST_SOURCE(gestures.clicks == 8 && gestures.repeated == 8 && !submitted);
+    shift = 1;
+    TEST_SOURCE(sdk_performance_key(11,11)==1);
+    shift = 0;
+    TEST_SOURCE(sdk_performance_key(11,12)==1);
+    sdk_gui_tick();
+    TEST_SOURCE(gestures.clicks == 6 && gestures.modifiedClicks == 2);
+    sdk_gui_tick();
+    TEST_SOURCE(!gestures.modifiedClicks);
     const auto before = sets;
     for (afterRead=1; afterRead<=10; ++afterRead) {
         TEST_SOURCE(turnK4());

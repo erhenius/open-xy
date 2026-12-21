@@ -392,6 +392,22 @@ EditAccess::Editor EditAccess::editor() {
     Editor out{};
     if (!collecting || !active()) return out;
     out.frame_ = frame;
+    out.muted_ = [](u32 token, u32 track) -> core::Optional<bool> {
+        if (!guards.collecting || token != guards.frame || track >= control::tracks || !guards.active()) return {};
+        return core::Optional<bool>{muted(track)};
+    };
+#ifdef OPXY_INSTRUMENT_MAPPING
+    out.layout_ = [](u32 token, u32 track, track_control::InstrumentLayout& view) {
+        if (!guards.collecting || token != guards.frame || track >= control::tracks || !guards.active()) return false;
+        guards.observeCount(track);
+        u32 slot;
+        if (!guards.selected(track, guards.counts[track], slot)) return false;
+        const u32 block = guards.first(track) + slot*kPatternBytes;
+        platform::instrumentLayout(track, false, view);
+        view.filter = platform::word(block + 0x28);
+        return true;
+    };
+#endif
     out.keep_ = [](u32 token, const Saved& source) { return guards.keep(token, source); };
     out.read_ = [](u32 token, u32 track, u32 field) { return guards.snapshot(token, track, field); };
     out.submit_ = [](u32 token, const Saved& source, i32 value, bool restore, u32 tag, Result result) {

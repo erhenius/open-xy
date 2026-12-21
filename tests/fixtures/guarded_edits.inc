@@ -111,7 +111,14 @@ static int checkGuardedEdits() {
     ++project_bytes[6];
     step([](Editor e, Writer&) {
         const auto now = read(e);
-        VERIFY(!now.sameContext(prior) && now.samePattern(prior));
+        VERIFY(!now.sameContext(prior) && now.samePattern(prior) && now.sameRevision(prior));
+        VERIFY(!borrowed.isMuted(instrument(0)) && !borrowed.layout(instrument(0)));
+#ifdef OPXY_INSTRUMENT_MAPPING
+        const auto view = sdk_control_edits().layout(instrument(0));
+        VERIFY(view && !view.value().secondBank && view.value().filter == filters[0][pattern[0]]);
+        VERIFY(view.value().positions[2].alternate.value().index() == 6);
+#endif
+        VERIFY(e.isMuted(instrument(0)) && !e.isMuted(instrument(0)).value());
         VERIFY(!borrowed.write(now, 77, 0, completed));
         VERIFY(e.write(prior, 60, 0, completed));
     }, 1, 1);
@@ -200,7 +207,11 @@ static int checkGuardedEdits() {
     }, 2, 2);
     sdk_control_shift_edited(0,0);
     prior = receipts[0];
-    step(refuse, 0, 0);
+    step([](Editor e, Writer& w) {
+        const auto now = e.readShift(instrument(0),0).value();
+        VERIFY(now.value() == prior.value() && !now.sameRevision(prior));
+        refuse(e, w);
+    }, 0, 0);
     prior = receipts[1];
     step(undo, 1, 1);
     VERIFY(bases[0][36] == (0x50000000u | (96u<<7) | (50u<<21)));

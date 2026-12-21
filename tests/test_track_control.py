@@ -392,6 +392,8 @@ class TrackControl(unittest.TestCase):
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_guarded_edits(self):
         self.run_gui_tick(['-DOPXY_GUARDED_EDITS=1'])
+        self.run_gui_tick(['-DOPXY_GUARDED_EDITS=1', '-DOPXY_INSTRUMENT_INPUT=1',
+                           '-DOPXY_INSTRUMENT_MAPPING=1'])
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_performance_sources(self):
