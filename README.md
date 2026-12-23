@@ -35,9 +35,13 @@ build checks cannot guarantee recovery from a faulty image. Browser previews
 work on any OS; firmware builds need Windows x86_64, Apple-silicon macOS or
 Linux x86_64.
 
-This fork tracks upstream SDK API 1.43 on `staging`. The Open-XY 0.0.8 collection for OS 1.2.1 was built with API 1.42 and collection-specific integration. [Collection build and verification](https://github.com/erhenius/OP-XY-Mic-Trigger/blob/c6eddfa88a5ca1095d13f3c20a773ff55aa68e36/docs/BUILDING.md#sdk-142-collection-build)
+## SDK 2 development in this fork
 
-**SDK 1.43 collection upgrade needs attention.** Existing project machine numbers can conflict with upstream bundle reservations. Check the saved layout and verify that the full collection links within the new memory budget before upgrading from 1.42. The full collection’s verified build remains on 1.42. [Upstream numbering rules](https://github.com/etcetc000/open-xy/blob/1059d7ae510f6615bb988b99433f5817a9c36d83/docs/catalog.md#reserved-machine-numbers)
+Use `staging` for current SDK 2 work. This sync uses [upstream 387f6132](https://github.com/etcetc000/open-xy/commit/387f61321ff725949a370529003f1bffd57339d8). See the [migration guide](docs/migration/v1-to-v2.md) for mixed-version collections. Pin the exact SDK revision from each machine’s build instructions.
+
+The [standalone Morph controller](https://github.com/erhenius/OP-XY-MORPH/tree/main/integration/sdk-2) uses a [separate SDK 2 prototype](https://github.com/erhenius/open-xy/commit/e3a7058af99b0dba4b699156ca89b3a5b35a2f4c). Its extra controller services are outside the upstream SDK.
+
+For an earlier collection, keep its original [build record](https://github.com/erhenius/OP-XY-Mic-Trigger/blob/c6eddfa88a5ca1095d13f3c20a773ff55aa68e36/docs/BUILDING.md#sdk-142-collection-build) and [SDK 1.43 upgrade notes](https://github.com/erhenius/open-xy/tree/274359f7a0da292c598598bd6bfee461d9e3aba6). Before rebuilding an existing project, check machine numbers, the saved layout and the linked memory budget. A successful host test alone cannot verify a device build.
 
 ## Try an example
 
@@ -89,6 +93,7 @@ previews, firmware builds and packaging.
 - [Firmware extensions](docs/extensions.md): shared controller events, callback order and exclusive commands.
 - [Display API](docs/display.md): retained drawing frames and asset constraints.
 - [Machine UX](docs/ux.md): the conventions machines share for controls, pages, screens and motion.
+- [C++ style](docs/style.md): formatting, naming and language rules for SDK code, recommended for machines.
 - [Build your own firmware](docs/build.md): toolchain, stock files, adding a machine, build and install.
 - [Open-XY builder](docs/builder.md): using the builder, web development and kit export.
 - [Hardware CPU profiling](docs/profiling.md): measure your machine and publish the required catalog readout.
