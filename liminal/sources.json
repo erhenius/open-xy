@@ -1,0 +1,20 @@
+{
+  "bar": {
+    "repository": "erhenius/OP-XY-Bar-Controls",
+    "commit": "ee6b21a90e0340df4c6de0d77815afc6842f16a9",
+    "folder": "sdk2/bar_controls",
+    "sha256": "c794e538c6550909a59f63a96cc224dbecae506602490d5ccd49b35c3a00e441"
+  },
+  "aux": {
+    "repository": "erhenius/OP-XY-AUX-Modulation",
+    "commit": "5646e96a99ebe08f7b010dd82c8cbecaab2803b0",
+    "folder": "sdk2/aux_lfo",
+    "sha256": "4a750c8af5b7d6a75ecf942dd0c8b622ef49074b546ddd524b436da182724993"
+  },
+  "morph": {
+    "repository": "erhenius/OP-XY-MORPH",
+    "commit": "2b6971e9e458ccc5c17613b4327a19c5df70f332",
+    "folder": "sdk2/morphcapture",
+    "sha256": "476aa46433bb28601c50a0a7b643cf254992b69adac67a4fd31e515302a32bad"
+  }
+}

@@ -1,10 +1,12 @@
-"""Private SDK selection rule. Only the R24 subscriber needs the SDK telemetry service."""
+"""Keep one physical mic owner. AUX may subscribe to the R31 input service."""
 from ..formats import require
 
 
 def with_transport(profile, stage, machines):
     if not stage:
         return profile, False
+    from .liminal import selections
+    selected = selections(stage, machines)
     providers = {p.name:p for p in stage.items}
     app = providers.get('liminal_triggers')
     if not app:
@@ -26,6 +28,8 @@ def with_transport(profile, stage, machines):
     require(not any(h['to'] in names for p in stage.items if p!=source for h in p.redirects),
             'Duplicate internal microphone consumer registration')
     forbidden = {'mic_trigger','mic_triggers','mictriggers','aux_lfo','aux_modulation'}
+    if 'liminal_aux' in selected:
+        forbidden.remove('aux_lfo')  # Authenticated passive reader, never a second owner.
     require(not any(e.id in forbidden for e in machines.extensions),
             'Duplicate owner of the input or mic transport')
     services = dict(profile['services'])

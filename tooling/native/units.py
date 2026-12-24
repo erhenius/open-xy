@@ -347,7 +347,9 @@ def plan(machines, profile=None):
                       linked_extensions(machines), master_shared(machines))
     from ..local_platform import ACTIVE
     if stage := ACTIVE.get():
+        from .liminal import selections
         units += [(f'sdk/{step}.o', None, step) for step in stage.units]
+        units += [(f'sdk/{step}.o', None, step) for step in selections(stage, machines)]
     names = [name for name, _m, _step in units]
     require(len(names) == len(set(names)), 'Duplicate object name')
     return units
@@ -560,6 +562,9 @@ def sdk_unit_source(machines, defines, headers, services, version, chosen_source
     def source(folder, step):
         from .. import local_platform
         stage = local_platform.ACTIVE.get()
+        if stage and step.startswith('liminal_'):
+            from .liminal import unit_source
+            return unit_source(stage, step, includes(), defines)
         if stage and step in stage.units:
             path, item = stage.units[step]
             if path.suffix == '.s':

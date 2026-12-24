@@ -1,5 +1,10 @@
 # SDK changelog
 
+## Liminal Operator development branch
+
+- Add independent source selection, shared microphone ownership and BAR and AUX host adapters.
+- Apply the upstream 8 MiB image check before and after hot-code placement.
+
 ## 2.0 beta
 
 - Declare [Aux controller permissions](docs/machines/track-control.md) and

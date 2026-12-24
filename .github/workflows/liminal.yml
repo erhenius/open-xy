@@ -1,0 +1,45 @@
+name: SDK 2 Liminal Operator
+on:
+  push:
+    branches: [dev/liminal-operator-sdk2]
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check selection, routing and lifetime
+        run: python3.12 -IB liminal/workspace.py --fetch --matrix --sanitize bar aux morph
+      - name: Check the real SDK subscriptions
+        run: |
+          python3.12 -B sdk.py test --extension local/liminal/bar/sdk2/bar_controls --allow-local-platform-extensions --no-cpu
+          python3.12 -B sdk.py test --extension local/liminal/aux/sdk2/aux_lfo --allow-local-platform-extensions --no-cpu
+          python3.12 -B sdk.py test --extension local/liminal/bar/sdk2/bar_controls --extension local/liminal/aux/sdk2/aux_lfo --allow-local-platform-extensions --no-cpu
+
+  blackfin:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Fetch verified SDK tools
+        run: python -B sdk.py toolchain fetch
+      - name: Bar Controls alone
+        run: python -IB liminal/workspace.py --fetch --compile "${{ runner.temp }}/bar-dev" bar
+      - name: AUX Mod alone
+        run: python -IB liminal/workspace.py --fetch --compile "${{ runner.temp }}/aux-dev" aux
+      - name: Bar Controls with AUX Mod
+        run: python -IB liminal/workspace.py --compile "${{ runner.temp }}/pair-dev" bar aux
