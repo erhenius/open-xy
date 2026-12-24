@@ -23,8 +23,9 @@ def verify(root, name):
     pin = PINS[name]
     require(root.resolve() == root and (root / '.git').is_dir() and not (root / '.git').is_symlink(),
             f'Expected an isolated checkout at {root}')
-    require(git(root, 'rev-parse', 'HEAD') == pin['commit'] and
-            fingerprint(root / pin['folder']) == pin['sha256'], f'Unexpected {name} revision or files')
+    require(git(root, 'rev-parse', 'HEAD') == pin['commit'], f'Unexpected {name} revision')
+    actual = fingerprint(root / pin['folder'])
+    require(actual == pin['sha256'], f'Unexpected {name} file fingerprint {actual}')
     require(not git(root, 'status', '--porcelain', '--untracked-files=all'),
             f'Keep your changes. Use a fresh workspace for {name}.')
 
@@ -40,7 +41,9 @@ def checkout(name, fetch):
             work = Path(tmp) / 'source'
             work.mkdir()
             git(work, 'init', '--quiet')
+            # text=auto still honors core.eol on Windows. The source pins cover exact LF bytes.
             git(work, 'config', 'core.autocrlf', 'false')
+            git(work, 'config', 'core.eol', 'lf')
             git(work, 'fetch', '--depth=1', '--no-tags', 'https://github.com/' + pin['repository'] + '.git',
                 pin['commit'])
             git(work, 'switch', '--quiet', '--detach', pin['commit'])

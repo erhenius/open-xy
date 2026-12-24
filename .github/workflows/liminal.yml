@@ -25,6 +25,17 @@ jobs:
           python3.12 -B sdk.py test --extension local/liminal/aux-mod/sdk2/aux_lfo --allow-local-platform-extensions --no-cpu
           python3.12 -B sdk.py test --extension local/liminal/bar/sdk2/bar_controls --extension local/liminal/aux-mod/sdk2/aux_lfo --allow-local-platform-extensions --no-cpu
 
+      - name: Fetch the unmodified public R31 reference SDK
+        uses: actions/checkout@v4
+        with:
+          ref: 3e6973d060ab4bdd485e0e66bd950af85495fe88
+          path: local/liminal/reference
+          persist-credentials: false
+      - name: Run the pinned Morph controller and display regression suite
+        run: |
+          test "$(git -C local/liminal/reference rev-parse HEAD^{tree})" = 7fed40e09cbd419ee51abbe7cfce5f375a0a0c39
+          python3.12 -IB local/liminal/morph/sdk2/check.py local/liminal/reference --sanitize
+
   blackfin:
     runs-on: windows-latest
     timeout-minutes: 20
