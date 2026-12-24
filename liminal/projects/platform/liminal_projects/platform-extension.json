@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "id": "liminal_projects",
+  "status": "prototype",
+  "sdk": {
+    "version": "2.0.0"
+  },
+  "profile": "opxy-1.2.1",
+  "units": [],
+  "requires": []
+}

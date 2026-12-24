@@ -48,6 +48,9 @@ using opxy::platform::CompanionMachine;
 /// @return Pointer into the storage used for project companion serialization.
 using opxy::platform::stock;
 
+#ifdef OPXY_LIMINAL_PROJECTS
+extern "C" u32 liminal_project_reserve();
+#endif
 extern "C" u32 sdk_project_save(void* project, const char* path) __asm__("sdk_project_save");
 extern "C" u32 sdk_project_load(void* project, const char* path) __asm__("sdk_project_load");
 /// @brief The control service's sections, or nothing: generated in startup.cpp.
@@ -515,16 +518,28 @@ const u32 kToPart = 1, /**< Profile constant for to part in project companion se
 /// @param partable Enable the partable path for this call.
 /// @param how Selected update policy.
 /// @return Flags describing separate storage or an unwritten section.
-u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how) {
+#ifdef OPXY_LIMINAL_PROJECTS
+struct CompanionPlan { u32 locks, room; };
+#endif
+u32 write_companion(void* project, u32 bytes, u32 crc, bool partable, u32 how
+#ifdef OPXY_LIMINAL_PROJECTS
+                    , CompanionPlan plan
+#endif
+                    ) {
     // open-xy.locks first, all of it, after its garbage collection (a build guarantees it fits,
     // with the parts section: tooling/native.py check_companion_room). Then open-xy.players, its
     // tracks' entries at their saved bytes and every kept copy: in the companion when all of it
     // fits beside the locks, else all of it in the players' part (song@players.oxy), never a
     // part of it left out. open-xy.control, written first, leaves room for what the companion keeps.
+#ifdef OPXY_LIMINAL_PROJECTS
+    (void)project;
+    const u32 locks = plan.locks, room = plan.room;
+#else
     const u32 whole = locks_budget();
     const u32 budget = whole > kPartsRoom ? whole - kPartsRoom : 0;
     const u32 locks = sdk_project_locks_size(project, budget);
     const u32 room = budget > locks ? budget - locks : 0;
+#endif
     const u32 players = sdk_project_players_size();
     const u32 kFrameBytes = 1024;  // the part's envelope and its own section, with a margin
     const u32 part_room = kPartLimit > kFrameBytes + players ? kPartLimit - kFrameBytes - players : 0;
@@ -1701,6 +1716,20 @@ bool apply_companion(void* project, const char* path) {
 /// @return Value of `saved` on completion.
 u32 sdk_project_save(void* project, const char* path) {
     notice = nullptr;  // a notice an earlier save left, not shown yet, is that save's
+#ifdef OPXY_LIMINAL_PROJECTS
+    // Do not replace the .xy if its matching companion could not keep the
+    // controller sections and step locks together. Size locks at full capacity.
+    const u32 whole = locks_budget();
+    const u32 budget = whole > kPartsRoom ? whole - kPartsRoom : 0;
+    const u32 locks = sdk_project_locks_size(project, 64 * 1024);
+    const u32 reserved = liminal_project_reserve();
+    if (reserved > budget || locks > budget - reserved) {
+        notice = "project data full";
+        notice_wait = 0;
+        return 0;
+    }
+    const CompanionPlan plan{locks, budget - reserved - locks};
+#endif
     const u32 saved = save(project, path);
     u32 bytes, crc;
     if (saved && path && companion_path(path, companion) && measure(path, chunk, bytes, crc)) {
@@ -1715,7 +1744,11 @@ u32 sdk_project_save(void* project, const char* path) {
                                 is_part(companion, other_bytes, other_crc);
         // At most three writes: kToPart, then kSayUnwritten, each set once.
         for (u32 how = 0, writes = 0; writes < 3; ++writes)
+#ifdef OPXY_LIMINAL_PROJECTS
+            if (!(how = write_companion(project, bytes, crc, partable, how, plan))) break;
+#else
             if (!(how = write_companion(project, bytes, crc, partable, how))) break;
+#endif
         if (takes_part) notice = kOtherPlayersLost;
     }
     return saved;

@@ -5,19 +5,31 @@ Choose any combination of Morph, Bar Controls and AUX Mod. This branch is a deve
 | Selection | Provides | Remaining hardware work |
 | --- | --- | --- |
 | [morph](https://github.com/erhenius/OP-XY-MORPH/tree/2b6971e9e458ccc5c17613b4327a19c5df70f332/sdk2) | R31 controller with Hocket, Print Player and Mic Triggers. Keeps engine 68 and page 228 for the example layout. | Retest the shared SDK build on hardware. R31 on its own remains the reference. |
-| [bar](https://github.com/erhenius/OP-XY-Bar-Controls/tree/ee6b21a90e0340df4c6de0d77815afc6842f16a9/sdk2) | Immediate BAR chord adapter, queued release and guarded edit-page repair | Bind the immediate panel event and editor. The upper note banks and eight-bar save path still need platform support. |
-| [aux](https://github.com/erhenius/OP-XY-AUX-Modulation/tree/5646e96a99ebe08f7b010dd82c8cbecaab2803b0/sdk2) | M4 picker, motion, three modulation lanes, project data and physical mic listener | Connect the menu, project section, block transfer and enabled LFO callback. Standalone mic mode also needs a physical input feed. |
+| [bar](https://github.com/erhenius/OP-XY-Bar-Controls/tree/ee6b21a90e0340df4c6de0d77815afc6842f16a9/sdk2) | Immediate BAR chord adapter, queued release and guarded edit-page repair | Bind the immediate panel event and editor. The eight-bar editor still needs a platform connection. Storage preserves existing note banks. |
+| [aux](https://github.com/erhenius/OP-XY-AUX-Modulation/tree/5646e96a99ebe08f7b010dd82c8cbecaab2803b0/sdk2) | M4 picker, motion, three modulation lanes, project data and physical mic listener | Connect the menu, block transfer and enabled LFO callback. Standalone mic mode also needs a physical input feed. |
 
-## Project compatibility
+## Shared project storage
 
-**Do not overwrite a project that uses the SDK 1.46 Bar Controls or AUX Mod data with a build from this branch.** Keep its original `.xy` and matching `.oxy` together. The public R31 writer knows about controller data. It does not yet round-trip the extra BAR banks or the AUX mode field, even when both source adapters are present.
+Every selection uses one SDK project reader and writer. To keep the project service alone, select `--extension liminal/projects --allow-local-platform-extensions` in this SDK. Ordinary SDK builds without any of these inputs keep their original behavior. A project consists of a matching `.xy` and `.oxy` pair, plus the SDK player part if present. Keep the originals together until hardware testing is complete.
 
-After fetching Bar Controls, run `python3.12 -IB liminal/retention.py` from the SDK root. This diagnostic uses temporary copies, the published OCTET fixture and the SDK's C++ project writer with simulated stock file operations. It accepts no user files. It reports what survived and is separate from the module link checks.
+| Data | Behavior |
+| --- | --- |
+| Morph | Save live controller bytes when available. Keep the loaded `morphcapture` record if Morph is absent or still waiting for its track. The active CV service manages its own controls. With no CV provider, the base retains the 16 pattern slots on track 11. |
+| Bar Controls | Retain eight banks of extra notes. Read one-row hex version 1 and base64 version 2, up to 120 rows of 12 bytes per track. Track 4 has the unsuffixed key. The base never plays or maps these rows into an edited pattern. |
+| AUX Mod | Store 48 mode IDs in CV, FX I, FX II order. The selected GUI receives a new project generation and can change the bank. An absent GUI leaves the loaded bank intact. |
 
-- OCTET holds 958 extra 12-byte notes in eight companion sections. Track 4 uses `open-xy.bar-notes` without a suffix. The other tracks use their one-based number as a suffix. The current host writer omits all eight sections.
-- A second case keeps the simulated `.xy` byte-identical across the save. It includes the eight banks, a synthetic 48-byte `open-xy.control.lfoModes` field and the standard fixture controller payload. Only the controller payload survives. This isolates the writer from any project ID change. Hardware behavior remains untested.
+The SDK checks length and CRC32 before importing any fields. A new project or a different load clears the previous data. The writer reserves room for retained sections and step locks before the stock save. If those cannot fit in 64 KiB, it reports `project data full` and stops before replacing either file. The SDK's existing policy for separate player parts and storage errors still applies.
 
-A future save implementation must account for the 64 KiB companion limit, preserve the correct project binding and establish whether an inactive bank still belongs to the edited pattern. Blindly copying an old bank onto a different pattern can restore unrelated notes.
+The stored data survives a change in tool selection. The stock track assignment may still change when its machine is unavailable. Reinstalling a controller does not automatically reassign the track. Extra BAR notes have no independent pattern identity in the legacy format. Hardware integration must establish that identity before applying retained rows to an edited pattern.
+
+After fetching the three repositories, run these checks from the SDK root.
+
+```sh
+python3.12 -IB liminal/retention.py
+python3.12 -IB liminal/controller.py
+```
+
+The first test uses the SDK writer, simulated file calls, copies of the published 958-note OCTET pair and synthetic fields. It checks active, absent and delayed owners, CV release, mode edits, invalid data, resets and capacity refusal. The second runs the pinned Morph controller against this branch's project reader with simulated hardware services. Neither test opens user projects or writes to an instrument.
 
 ## Get started
 
@@ -58,7 +70,7 @@ The Morph example uses its **single-controller reference layout**. Keep the assi
 ## Integration contract
 
 - Bind [Bar.hpp](Bar.hpp) to a live editor on the GUI side. Send each immediate key down once. The existing extension sees the accepted release after stock handling. Never replay the editor's bank swap during a page repair. Detach before changing projects.
-- Use [AuxMod.hpp](AuxMod.hpp) on the GUI side for the 48-byte decoded `lfoModes` section. Change generation on each project load. Only mark an actual change dirty. FX I and II work without Morph. The CV lane requires explicit ownership of that slot by Morph.
+- Use `gui::currentProject()` from [AuxMod.hpp](AuxMod.hpp) for each GUI session. The shared reader changes generation on each project load. Only mark an actual change dirty. FX I and II work without Morph. The CV lane requires explicit ownership of that slot by Morph.
 - Start a fresh frame for each publication. Copy it through the host's control-to-audio transport. The host calls `audio::attach()` once during serialized setup, `accept()` before mic capture, `render()` per enabled lane and `clear()` on teardown. Missing or stale data leaves stock output unchanged. The audio path retains no sample pointer.
 - In the combined selection, Mic Triggers and AUX share the R31 physical mic service. Only a pinned passive AUX reader qualifies. The adapter does no envelope processing while all mic lanes are inactive. Without Morph the adapter accepts a borrowed internal block from the host. A missing input never enables monitoring.
 - The [host checks](check.py) exercise each selection in all orders. They check controller identity, SDK object plans, provider conflicts, the 8 MiB boundary, and C++ adapters with simulated ports. The two-listener test uses the R31 dispatcher with a counting peer. It does not execute hardware calls or measure device performance.

@@ -1,0 +1,11 @@
+{
+  "id": "liminal_projects",
+  "name": "Liminal project storage",
+  "sdk": "^2.0",
+  "description": "Preserve project data when no Liminal tools are selected.",
+  "claims": [],
+  "actions": [],
+  "platformExtensions": [
+    "platform/liminal_projects"
+  ]
+}

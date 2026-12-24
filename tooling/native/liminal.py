@@ -56,3 +56,10 @@ def unit_source(stage, step, includes, defines):
         paths.append(str(items['liminal_mic'].headers))
         flags += ('-DLO_SHARED_MIC=1',)
     return 'cxx', str(ROOT / 'liminal' / source), paths, flags
+
+def project_providers():
+    """Local selections share the SDK's single companion writer, even with no controller."""
+    from ..local_platform import ACTIVE
+    stage = ACTIVE.get()
+    names = {'liminal_projects', 'liminal_notes', 'bar_navigation', 'aux_modulation'}
+    return names.intersection(item.name for item in stage.items) if stage else set()

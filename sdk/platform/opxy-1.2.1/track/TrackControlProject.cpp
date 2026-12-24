@@ -18,6 +18,12 @@
 #include "ProjectCompanion.hpp"
 #include "TrackControl.hpp"
 
+#ifdef OPXY_LIMINAL_AUX
+extern "C" void liminal_aux_begin();
+extern "C" void liminal_aux_restore(const unsigned char*);
+extern "C" bool liminal_aux_save(unsigned char (&)[48]);
+#endif
+
 extern "C" opxy::u32 sdk_control_kept_write(void* file) __asm__("sdk_control_kept_write");
 extern "C" void sdk_control_kept_load(const char* path) __asm__("sdk_control_kept_load");
 /// @brief Clear retained machine assignments before initializing a new project.
@@ -265,6 +271,10 @@ struct Reader {
     }
 };
 
+#ifdef OPXY_LIMINAL_PROJECTS
+#include "LiminalProjects.inc"
+#endif
+
 /// @brief The companion's "open-xy.control" object, when the companion matches the project's bytes.
 /// @param r Read-only reader borrowed for this call.
 /// @param bytes Extent in bytes.
@@ -280,7 +290,12 @@ bool kept_section(const Reader& r, u32 bytes, u32 crc, u32& at, u32& to) {
     if (!r.member(root, root_end, "project", a, b)) return false;
     if (!r.member(a, b, "bytes", c, d) || !r.number(c, d, v) || v != bytes) return false;
     if (!r.member(a, b, "crc32", c, d) || !r.hex(c, d, v) || v != crc) return false;
-    if (!r.member(root, root_end, "sections", a, b) || !r.member(a, b, "open-xy.control", c, d)) return false;
+    if (!r.member(root, root_end, "sections", a, b)) return false;
+#ifdef OPXY_LIMINAL_PROJECTS
+    if (r.space(root_end) != r.length) return false;
+    retained::readBanks(r, a, b);
+#endif
+    if (!r.member(a, b, "open-xy.control", c, d)) return false;
     if (!r.member(c, d, "version", a, b) || !r.number(a, b, v) || v != 1) return false;
     at = c;
     to = d;
@@ -337,10 +352,14 @@ void finishRead(const opxy::platform::ControlMachine& m) {
 void load_kept(const char* path) {
     sdk_control_forget();
     readStage = 1;
+#ifdef OPXY_LIMINAL_PROJECTS
+    retained::reset();
+#else
     bool keeping = false;
     for (u32 i = 0; i < sdk_control_machine_count; ++i)
         keeping = keeping || sdk_control_machines[i].load || sdk_control_machines[i].aux;
     if (!keeping) return;  // nothing to give back: no project I/O
+#endif
     u32 bytes, crc, length = 0, at = 0, to = 0;
     bool found = false;
     if (kept_files::companion_path(path) && kept_files::measure(path, bytes, crc)) {
@@ -364,6 +383,9 @@ void load_kept(const char* path) {
     u32 machines_at, machines_to, aux_at, aux_to;
     const bool machines = found && r.member(at, to, "machines", machines_at, machines_to);
     if (found) readStage = 5;
+#ifdef OPXY_LIMINAL_PROJECTS
+    if (found) retained::readControls(r, at, to, kAuxKeys);
+#endif
 #ifdef OPXY_PRESET_STORAGE
     deferredRead = {};
 #endif
@@ -423,6 +445,13 @@ void load_kept(const char* path) {
 ///     stock role.
 void forget_kept() {
     readStage = 11;
+#ifdef OPXY_LIMINAL_PROJECTS
+    retained::reset();
+#ifdef OPXY_PRESET_STORAGE
+    deferredRead = {};
+    opxy::detail::finishProjectRead = nullptr;
+#endif
+#endif
     sdk_control_forget();
     for (u32 i = 0; i < sdk_control_machine_count; ++i) {
         const opxy::platform::ControlMachine& m = sdk_control_machines[i];
@@ -434,6 +463,10 @@ void forget_kept() {
 }
 }
 
+#ifdef OPXY_LIMINAL_PROJECTS
+extern "C" u32 liminal_project_reserve() { return retained::reserve(); }
+#endif
+
 // "open-xy.control": by aux track index, the stock role's controls kept aside
 // for each pattern a machine holds, by pattern index, and what each track
 // control machine keeps, by machine ID, in the canonical form
@@ -443,12 +476,20 @@ void forget_kept() {
 /// @return Value of `held + listed` on completion.
 extern "C" u32 sdk_control_kept_write(void* file) {
     Stream out(static_cast<kept_files::File*>(file));
+#ifdef OPXY_LIMINAL_PROJECTS
+    retained::writeBanks(out);
+    bool wroteMorph = false;
+#endif
     u32 held = 0, listed = 0;
     for (u32 t : kKeyOrder) {
         u32 patterns = 0;
         for (u32 p : kKeyOrder) {
             const opxy::i32* controls = sdk_aux.kept ? sdk_aux.kept(t, p) : nullptr;
+#ifdef OPXY_LIMINAL_PROJECTS
+            if (!controls && !(t == retained::cvTrack && retained::state.cv[p].size)) continue;
+#else
             if (!controls) continue;
+#endif
             if (!patterns++) {
                 out.put(held++ ? "\n        },\n        \"" : "    \"open-xy.control\": {\n      \"aux\": {\n        \"");
                 out.put(kAuxKeys[t]);
@@ -458,14 +499,28 @@ extern "C" u32 sdk_control_kept_write(void* file) {
             }
             out.put(kAuxKeys[p]);
             out.put("\": \"");
-            for (u32 i = 0; i < kAuxControls; ++i)
-                for (u32 b = 0; b < 4; ++b)
-                    kept[4 * i + b] = static_cast<unsigned char>(static_cast<u32>(controls[i]) >> (8 * b));
-            out.base64(kept, kAuxControls * 4);
+            if (controls) {
+                for (u32 i = 0; i < kAuxControls; ++i)
+                    for (u32 b = 0; b < 4; ++b)
+                        kept[4 * i + b] = static_cast<unsigned char>(static_cast<u32>(controls[i]) >> (8 * b));
+                out.base64(kept, kAuxControls * 4);
+            }
+#ifdef OPXY_LIMINAL_PROJECTS
+            else retained::state.cv[p].put(out);
+#endif
             out.byte('"');
         }
     }
     if (held) out.put("\n        }\n      },\n");
+#ifdef OPXY_LIMINAL_PROJECTS
+    if (retained::state.hasModes) {
+        if (!held) out.put("    \"open-xy.control\": {\n");
+        out.put("      \"lfoModes\": \"");
+        out.base64(retained::state.modes, 48);
+        out.put("\",\n");
+        ++held;
+    }
+#endif
     // Machines by ID, as the canonical form sorts keys.
     const char* last = nullptr;
     for (u32 n = 0; n < sdk_control_machine_count; ++n) {
@@ -485,11 +540,23 @@ extern "C" u32 sdk_control_kept_write(void* file) {
         if (out.written() + length_of(m.name) + 4 * ((count + 2) / 3) + 64 > section_budget()) continue;
         out.put(listed++ ? ",\n        \"" : held ? "      \"machines\": {\n        \""
                                                  : "    \"open-xy.control\": {\n      \"machines\": {\n        \"");
+#ifdef OPXY_LIMINAL_PROJECTS
+        if (retained::isMorph(m.name)) wroteMorph = true;
+#endif
         out.put(m.name);
         out.put("\": \"");
         out.base64(kept, count);
         out.byte('"');
     }
+#ifdef OPXY_LIMINAL_PROJECTS
+    if (!wroteMorph && retained::state.morph.size) {
+        out.put(listed++ ? ",\n        \"" : held ? "      \"machines\": {\n        \""
+                                                 : "    \"open-xy.control\": {\n      \"machines\": {\n        \"");
+        out.put("morphcapture\": \"");
+        retained::state.morph.put(out);
+        out.byte('"');
+    }
+#endif
     if (listed) out.put("\n      },\n");
     if (held || listed) out.put("      \"version\": 1\n    },\n");
     return held + listed;

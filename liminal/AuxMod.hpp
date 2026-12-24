@@ -15,6 +15,8 @@ struct Frame {
 static_assert(__is_trivial(Frame), "Frames must be plain data");
 
 namespace gui {
+/// Session-scoped identity. Take a new copy after every project load or reset.
+mod::Project currentProject();
 /// The host supplies the decoded project section and dirties only on Changed.
 using mod::gui::restore;
 using mod::gui::save;

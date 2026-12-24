@@ -4,6 +4,16 @@
 #endif
 
 namespace liminal::aux::gui {
+namespace {
+mod::Project owner;
+}
+mod::Project currentProject() { return owner; }
+void beginProject() {
+    // One active GUI project. Invalidate retained snapshots even on reload.
+    owner = {1, owner.generation + 1};
+    restore(owner, nullptr, 0);
+}
+
 bool put(Frame& frame, const mod::Context& context, bool enabled,
          mod::Axis axis, Time now, Time maxAge) {
     const auto i = mod::lane(context.target);
@@ -82,4 +92,15 @@ bool render(mod::Project current, mod::Tick tick, mod::Inputs inputs,
     if (value.mode == mod::Mode::Mic) mod::audio::readMic(inputs, stamp);
     return mod::audio::render(current, value, tick, inputs, output);
 }
+}
+
+static_assert(liminal::aux::mod::Bank::bytes == 48, "AUX companion shape changed");
+extern "C" void liminal_aux_begin() { liminal::aux::gui::beginProject(); }
+extern "C" void liminal_aux_restore(const unsigned char* data) {
+    namespace gui = liminal::aux::gui;
+    gui::restore(gui::currentProject(), data, 48);
+}
+extern "C" bool liminal_aux_save(unsigned char (&data)[48]) {
+    namespace gui = liminal::aux::gui;
+    return gui::save(gui::currentProject(), data);
 }

@@ -19,6 +19,10 @@ jobs:
           python-version: '3.12'
       - name: Check selection, routing and lifetime
         run: python3.12 -IB liminal/workspace.py --fetch --matrix --sanitize bar aux morph
+      - name: Round-trip companion data and run R31 on shared project storage
+        run: |
+          python3.12 -IB liminal/retention.py
+          python3.12 -IB liminal/controller.py
       - name: Check the real SDK subscriptions
         run: |
           python3.12 -B sdk.py test --extension local/liminal/bar/sdk2/bar_controls --allow-local-platform-extensions --no-cpu
@@ -48,6 +52,8 @@ jobs:
           python-version: '3.12'
       - name: Fetch verified SDK tools
         run: python -B sdk.py toolchain fetch
+      - name: Storage without any tools
+        run: python -B sdk.py compile --extension liminal/projects --allow-local-platform-extensions --profiling off --out "${{ runner.temp }}/projects-dev"
       - name: Bar Controls alone
         run: python -IB liminal/workspace.py --fetch --compile "${{ runner.temp }}/bar-dev" bar
       - name: AUX Mod alone

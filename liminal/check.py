@@ -58,7 +58,7 @@ def check_conflicts(stage, machines):
 
 
 def inspect(paths, order, negative):
-    entries = inputs(paths, order)
+    entries = inputs(paths, order) or [{'extension': str(HERE / 'projects')}]
     morph = 'morph' in order
     layout = native.read_layout(paths['morph'].parent / 'layout.json') if morph else None
     with local_platform.session(entries, True) as stage:
@@ -73,7 +73,7 @@ def inspect(paths, order, negative):
             require(not machines, 'Unexpected machine dependency')
         profile, shared = with_transport(native.config(), stage, machines)
         require(shared == morph, 'Mic transport selection mismatch')
-        expected = set()
+        expected = set() if order else {'liminal_projects'}
         if morph:
             expected.update(('auxperformance', 'liminal_mic', 'liminal_triggers', 'liminal_notes'))
         if 'bar' in order:
@@ -86,6 +86,10 @@ def inspect(paths, order, negative):
             require(steps.count('liminal_' + key) == int(key in order), f'Wrong {key} unit count')
         require(steps.count('prototype_liminal_mic_0') == int(morph), 'Mic owner count')
         require(steps.count('control') == int(morph), 'Controller count')
+        require(steps.count('track_control_project') == 1, 'Expected one project service')
+        flags = native.sdk_unit_defines(profile, machines)
+        require('-DOPXY_LIMINAL_PROJECTS=1' in flags, 'Missing persistence flag')
+        require(('-DOPXY_LIMINAL_AUX=1' in flags) == ('aux' in order), 'Wrong AUX storage owner')
         services = native.active_services(profile, native.service_users(machines))
         resolve = native.sdk_unit_source(machines, (), set(), services, 'dev')
         for step in (s for s in steps if s.startswith('liminal_')):
@@ -155,6 +159,8 @@ def main():
     groups = [tuple(paths)]
     if args.matrix:
         groups = [s for n in range(1, len(paths)+1) for s in combinations(paths, n)]
+    inspect(paths, (), False)
+    print('PASS storage alone | no controller')
     orders = 0
     for group in groups:
         planned = None

@@ -56,7 +56,11 @@ def service_users(machines):
             any(e.drumline_page is not None for e in extensions_of(machines)),
             'Sample Studio needs a sample-family machine in the build (the samples service)')
     checkpoint = any('checkpoint' in e.actions for e in extensions_of(machines))
-    control = any(track_control(m) or 'hidePages' in m.definition for m in machines)
+    from .liminal import project_providers
+    persistent = bool(project_providers())
+    control = persistent or any(track_control(m) or 'hidePages' in m.definition for m in machines)
+    if persistent and not any(track_control(m) for m in machines):
+        users.append('trackControl')
     return (users + (['checkpoint'] if checkpoint else []) +
             (['checkpointControl'] if checkpoint and control else []) + ['trackControl' for m in machines if track_control(m)] +
             ['auxTrack' for m in machines if track_control(m) and track_control(m).get('aux')] +
