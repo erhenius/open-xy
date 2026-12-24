@@ -5,7 +5,7 @@ Choose any combination of Morph, Bar Controls and AUX Mod. This branch is a deve
 | Selection | Provides | Remaining hardware work |
 | --- | --- | --- |
 | [morph](https://github.com/erhenius/OP-XY-MORPH/tree/2b6971e9e458ccc5c17613b4327a19c5df70f332/sdk2) | R31 controller with Hocket, Print Player and Mic Triggers. Keeps engine 68 and page 228 for the example layout. | Retest the shared SDK build on hardware. R31 on its own remains the reference. |
-| [bar](https://github.com/erhenius/OP-XY-Bar-Controls/tree/ee6b21a90e0340df4c6de0d77815afc6842f16a9/sdk2) | Immediate BAR chord adapter, queued release and guarded edit-page repair | Bind the immediate panel event and editor. The eight-bar editor still needs a platform connection. Storage preserves existing note banks. |
+| [bar](https://github.com/erhenius/OP-XY-Bar-Controls/tree/ee6b21a90e0340df4c6de0d77815afc6842f16a9/sdk2) | Immediate BAR chord adapter, queued release and guarded edit-page repair | Bind the immediate panel event and editor. The eight-bar editor still needs a platform connection. Storage accepts edits from a verified editor and retains dormant banks. |
 | [aux](https://github.com/erhenius/OP-XY-AUX-Modulation/tree/5646e96a99ebe08f7b010dd82c8cbecaab2803b0/sdk2) | M4 picker, motion, three modulation lanes, project data and physical mic listener | Connect the menu, block transfer and enabled LFO callback. Standalone mic mode also needs a physical input feed. |
 
 ## Shared project storage
@@ -15,12 +15,14 @@ Every selection uses one SDK project reader and writer. To keep the project serv
 | Data | Behavior |
 | --- | --- |
 | Morph | Save live controller bytes when available. Keep the loaded `morphcapture` record if Morph is absent or still waiting for its track. The active CV service manages its own controls. With no CV provider, the base retains the 16 pattern slots on track 11. |
-| Bar Controls | Retain eight banks of extra notes. Read one-row hex version 1 and base64 version 2, up to 120 rows of 12 bytes per track. Track 4 has the unsuffixed key. The base never plays or maps these rows into an edited pattern. |
+| Bar Controls | Retain eight banks of extra notes. Read one-row hex version 1 and base64 version 2, up to 120 rows of 12 bytes per track. Track 4 has the unsuffixed key. The editor can save a replacement or explicitly empty one bank. Unchanged banks keep their original bytes and version. |
 | AUX Mod | Store 48 mode IDs in CV, FX I, FX II order. The selected GUI receives a new project generation and can change the bank. An absent GUI leaves the loaded bank intact. |
 
 The SDK checks length and CRC32 before importing any fields. A new project or a different load clears the previous data. The writer reserves room for retained sections and step locks before the stock save. If those cannot fit in 64 KiB, it reports `project data full` and stops before replacing either file. The SDK's existing policy for separate player parts and storage errors still applies.
 
-The stored data survives a change in tool selection. The stock track assignment may still change when its machine is unavailable. Reinstalling a controller does not automatically reassign the track. Extra BAR notes have no independent pattern identity in the legacy format. Hardware integration must establish that identity before applying retained rows to an edited pattern.
+The stored data survives a change in tool selection. The stock track assignment may still change when its machine is unavailable. Reinstalling a controller does not automatically reassign the track. Extra BAR notes have no independent pattern identity in the legacy format. The BAR adapter therefore requires a current editor and an explicit ownership check before exposing or replacing any rows. The SDK cannot infer the original pattern from the track number.
+
+For a connected editor, bind the port after project load. Call `bar::openBank` with the current `bar::session()`, editor position and a verifier for the pattern. Reject any ambiguous match. Use `bar::storeBank` for validated edits before leaving the pattern. A different pattern, stale session, invalid row or unbound editor cannot replace a claimed bank. The shared writer keeps changes across panel closes. Project replacement detaches the port. The active BAR adapter uses 11,520 bytes of row storage plus metadata. A selection without BAR keeps only offsets in the SDK’s existing project buffer.
 
 After fetching the three repositories, run these checks from the SDK root.
 
@@ -29,7 +31,7 @@ python3.12 -IB liminal/retention.py
 python3.12 -IB liminal/controller.py
 ```
 
-The first test uses the SDK writer, simulated file calls, copies of the published 958-note OCTET pair and synthetic fields. It checks active, absent and delayed owners, CV release, mode edits, invalid data, resets and capacity refusal. The second runs the pinned Morph controller against this branch's project reader with simulated hardware services. Neither test opens user projects or writes to an instrument.
+The first test uses the SDK writer, simulated file calls, copies of the published 958-note OCTET pair and synthetic fields. It checks all four BAR and AUX combinations, active, absent and delayed controllers, stale bank owners, CV release, mode edits, invalid data, resets and capacity refusal. The second runs the pinned Morph controller against this branch's project reader with simulated hardware services. Neither test opens user projects or writes to an instrument.
 
 ## Get started
 

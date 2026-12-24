@@ -90,6 +90,7 @@ def inspect(paths, order, negative):
         flags = native.sdk_unit_defines(profile, machines)
         require('-DOPXY_LIMINAL_PROJECTS=1' in flags, 'Missing persistence flag')
         require(('-DOPXY_LIMINAL_AUX=1' in flags) == ('aux' in order), 'Wrong AUX storage owner')
+        require(('-DOPXY_LIMINAL_BAR=1' in flags) == ('bar' in order), 'Wrong BAR storage owner')
         services = native.active_services(profile, native.service_users(machines))
         resolve = native.sdk_unit_source(machines, (), set(), services, 'dev')
         for step in (s for s in steps if s.startswith('liminal_')):

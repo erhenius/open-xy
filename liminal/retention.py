@@ -16,6 +16,16 @@ DRIVER = r"""
 #define main fixtureMain
 #include "storage_fixture.cpp"
 #undef main
+#ifdef OPXY_LIMINAL_BAR
+#include "Bar.hpp"
+namespace bar = liminal::bar;
+bar::Position position{4, 2, 1, 0, 8, 0};
+bool editor() {
+    return bar::bind({[](){ return position; }, [](){}, [](const auto&, unsigned){}, [](const auto&, unsigned){}});
+}
+bool acceptBank(const bar::Position&, const bar::Bank&) { return true; }
+bool rejectBank(const bar::Position&, const bar::Bank&) { return false; }
+#endif
 #ifdef OPXY_LIMINAL_AUX
 #include "AuxMod.hpp"
 #endif
@@ -54,12 +64,39 @@ int main(int argc, char** argv) {
         if (gui::save(id, bytes)) return 7;
     }
 #endif
+#ifdef OPXY_LIMINAL_BAR
+    if (mode == "bank" || mode == "empty" || mode == "reload") {
+        const auto token = bar::session();
+        bar::Bank bank{};
+        if (!editor() || !token || bar::storeBank(token, position, nullptr, 0) ||
+            bar::openBank(token, position, rejectBank, bank)) return 8;
+        for (unsigned t = 0; t < 8; ++t) {
+            position.track = t;
+            if (!bar::openBank(token, position, acceptBank, bank) || bank.version != 2 ||
+                bank.rows != ((t == 3 || t == 4) ? 119u : 120u)) return 9;
+        }
+        position.track = 0;
+        if (!bar::openBank(token, position, acceptBank, bank)) return 10;
+        unsigned char row[12] = {};
+        if (bar::storeBank(token, position, row, 1) || bar::storeBank(token, position, row, 121)) return 11;
+        for (unsigned i = 0; i < 12; ++i) row[i] = bank.data[i];
+        ++position.pattern;
+        if (bar::storeBank(token, position, row, 1) || bar::openBank(token, position, acceptBank, bank)) return 12;
+        --position.pattern;
+        if (!bar::storeBank(token, position, row, mode == "empty" ? 0 : 1)) return 13;
+        bar::detach();
+        if (mode == "reload") {
+            sdk_control_kept_load(saving);
+            if (!editor() || bar::storeBank(token, position, row, 1) || token == bar::session()) return 14;
+        }
+    }
+#endif
     return fixtureMain(3, argv);
 }
 """
 
 
-def writer_for(tmp, aux):
+def writer_for(tmp, aux, bar):
     # The fixture normally has no step locks. Inject a controllable byte count
     # to force overflow before the fake stock save. The SDK sources stay intact.
     fixture = (ROOT / 'tests/fixtures/project_companion.cpp').read_text(encoding='utf-8')
@@ -70,6 +107,10 @@ def writer_for(tmp, aux):
     driver = tmp / ('aux.cpp' if aux else 'base.cpp')
     driver.write_text(DRIVER, encoding='utf-8')
     flags = ['-DOPXY_LIMINAL_PROJECTS=1']
+    if bar:
+        folder = ROOT / 'local/liminal/bar/sdk2/bar_controls/platform/bar_navigation'
+        flags += ['-DOPXY_LIMINAL_BAR=1', '-I' + str(folder / 'include'), '-I' + str(ROOT / 'liminal'),
+                  str(ROOT / 'liminal/Bar.cpp'), str(folder / 'Controller.cpp')]
     if aux:
         folder = ROOT / 'local/liminal/aux-mod/sdk2/aux_lfo/platform/aux_modulation'
         flags += ['-DOPXY_LIMINAL_AUX=1', '-I' + str(folder / 'include'), '-I' + str(ROOT / 'liminal'),
@@ -91,8 +132,8 @@ def encode(data):
     return base64.b64encode(bytes(data)).decode('ascii')
 
 
-def check(source, tmp, aux):
-    writer = writer_for(tmp, aux)
+def check(source, tmp, aux, bar):
+    writer = writer_for(tmp, aux, bar)
     xy = tmp / 'copy.xy'
     oxy = xy.with_suffix('.oxy')
     expected = banks(read_pair(source))
@@ -140,6 +181,17 @@ def check(source, tmp, aux):
             require(output == b'73746174ff/5', 'Fixture controller did not reload')
             wanted['morph'] = b'stat\xff'
         require(projects.kept_data(after, fixed) == wanted, f'Controller mismatch in {mode}')
+    if bar:
+        for mode in ('bank', 'empty'):
+            oxy.write_bytes(original)
+            save(mode)
+            changed = read_pair(xy)
+            track = 'open-xy.bar-notes-1'
+            notes = expected[track]['notes'][:16] if mode == 'bank' else ''
+            require(banks(changed) == {**expected, track: dict(version=2, notes=notes)},
+                    'BAR edit did not stay on its track')
+            require(projects.kept_data(changed, fixed) == {'morphcapture': morph}, 'Bank edit changed Morph')
+            require(changed['sections'][projects.CONTROL]['lfoModes'] == encode(modes), 'Bank edit changed AUX')
     for mode in ('clear', 'random', 'other', 'crc', 'size', 'oversize'):
         data = fixed
         if mode == 'crc':
@@ -174,7 +226,7 @@ def check(source, tmp, aux):
     after = read_pair(xy)
     require(banks(after) == {names[i]: sections[names[i]] for i in (0, 1, 6, 7)}
             and projects.CONTROL not in after['sections'], 'Malformed field handling')
-    print('PASS |', 'AUX live' if aux else 'AUX absent', '| 958 notes, 8 banks, 48 modes, CV, Morph, '
+    print('PASS |', 'BAR live |' if bar else 'BAR absent |', 'AUX live' if aux else 'AUX absent', '| 958 notes, 8 banks, 48 modes, CV, Morph, '
           'late owner, reset, invalid data and overflow')
 
 
@@ -183,7 +235,8 @@ def main():
     require(source.is_file(), 'Run liminal/workspace.py --fetch bar aux first')
     with tempfile.TemporaryDirectory(dir=ROOT / 'local') as work:
         for aux in (False, True):
-            check(source, Path(work), aux)
+            for bar in (False, True):
+                check(source, Path(work), aux, bar)
 
 
 if __name__ == '__main__':

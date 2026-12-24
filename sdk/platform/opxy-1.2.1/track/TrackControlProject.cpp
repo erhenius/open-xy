@@ -18,6 +18,11 @@
 #include "ProjectCompanion.hpp"
 #include "TrackControl.hpp"
 
+#ifdef OPXY_LIMINAL_BAR
+extern "C" void liminal_bar_begin();
+extern "C" void liminal_bar_import(opxy::u32, const unsigned char*, opxy::u32, opxy::u32);
+extern "C" const unsigned char* liminal_bar_changed(opxy::u32, opxy::u32&);
+#endif
 #ifdef OPXY_LIMINAL_AUX
 extern "C" void liminal_aux_begin();
 extern "C" void liminal_aux_restore(const unsigned char*);

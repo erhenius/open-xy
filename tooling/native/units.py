@@ -109,6 +109,8 @@ def sdk_unit_defines(profile, machines):
     providers = project_providers()
     if providers:
         defines += ('-DOPXY_LIMINAL_PROJECTS=1',)
+    if 'bar_navigation' in providers:
+        defines += ('-DOPXY_LIMINAL_BAR=1',)
     if 'aux_modulation' in providers:
         defines += ('-DOPXY_LIMINAL_AUX=1',)
     return (defines + sdk_defines(machines) + ((MASTER_SHARED_DEFINE,) if master_shared(machines) else ()) +

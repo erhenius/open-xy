@@ -27,6 +27,9 @@ constexpr u32 cvTrack = 11;
 
 void reset() {
     state = {};
+#ifdef OPXY_LIMINAL_BAR
+    liminal_bar_begin();
+#endif
 #ifdef OPXY_LIMINAL_AUX
     liminal_aux_begin();
 #endif
@@ -55,13 +58,20 @@ void readBanks(const Reader& r, u32 start, u32 end) {
             bool valid = true;
             for (u32 i = x + 1; i < y - 1; ++i) {
                 const char c = project_text[i];
-                if (!(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f')) valid = false;
+                const u32 value = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : 16;
+                if (value >= 16) { valid = false; break; }
+                const u32 offset = i - x - 1;
+                if (offset & 1) kept[offset / 2] |= static_cast<unsigned char>(value);
+                else kept[offset / 2] = static_cast<unsigned char>(value << 4);
             }
             if (!valid) continue;
         } else if (n > 120 * 16 || n % 16 || r.base64(x, y, 120 * 12) != n / 16 * 12) {
             continue;
         }
         state.banks[t] = {{x + 1, n}, version};
+#ifdef OPXY_LIMINAL_BAR
+        liminal_bar_import(t, kept, n / (version == 1 ? 24 : 16), version);
+#endif
     }
 }
 
@@ -88,15 +98,30 @@ void readControls(const Reader& r, u32 start, u32 end, const char* const* keys) 
             state.cv[p] = {a + 1, b - a - 2};
 }
 
+struct OutputBank {
+    u32 version, size;
+    const unsigned char* data;
+};
+
+OutputBank outputBank(u32 t) {
+#ifdef OPXY_LIMINAL_BAR
+    u32 rows = 0;
+    if (const auto* data = liminal_bar_changed(t, rows)) return {2, rows * 16, data};
+#endif
+    const auto& original = state.banks[t];
+    return {original.version, original.rows.size, nullptr};
+}
+
 void writeBanks(Stream& out) {
     constexpr u32 order[] = {3, 0, 1, 2, 4, 5, 6, 7};
     for (u32 t : order) {
-        const auto& bank = state.banks[t];
+        const auto bank = outputBank(t);
         if (!bank.version) continue;
         out.put("    \"");
         out.put(names[t]);
         out.put(bank.version == 1 ? "\": {\n      \"row\": \"" : "\": {\n      \"notes\": \"");
-        bank.rows.put(out);
+        if (bank.data) out.base64(bank.data, bank.size / 16 * 12);
+        else state.banks[t].rows.put(out);
         out.put("\",\n      \"version\": ");
         out.byte(static_cast<char>('0' + bank.version));
         out.put("\n    },\n");
@@ -116,8 +141,10 @@ u32 reserve() {
     }
 #endif
     u32 bytes = 160 + (state.hasModes ? 96 : 0);
-    for (const auto& bank : state.banks)
-        if (bank.version) bytes += 96 + bank.rows.size;
+    for (u32 t = 0; t < 8; ++t) {
+        const auto bank = outputBank(t);
+        if (bank.version) bytes += 96 + bank.size;
+    }
     for (u32 t = 0; t < opxy::control::all_tracks; ++t) {
         bool held = false;
         for (u32 p = 0; p < 16; ++p) {
