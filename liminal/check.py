@@ -121,7 +121,7 @@ def host(paths, group, sanitize):
         folder = aux / 'platform/aux_modulation'
         flags.extend(['-DTEST_AUX', '-I' + str(folder / 'include')])
         units.extend([aux / 'extension.cpp', folder / 'Controller.cpp', folder / 'Audio.cpp',
-                      HERE / 'Aux.cpp', HERE / 'tests/Aux.cpp'])
+                      HERE / 'AuxMod.cpp', HERE / 'tests/AuxMod.cpp'])
     if shared:
         mic = paths['morph'] / 'platform/liminal_mic'
         flags.extend(['-DLO_SHARED_MIC=1', '-I' + str(mic), '-I' + str(mic / 'include')])

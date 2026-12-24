@@ -1,4 +1,4 @@
-#include "Aux.hpp"
+#include "AuxMod.hpp"
 #include <cassert>
 
 #ifdef LO_SHARED_MIC

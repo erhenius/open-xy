@@ -1,4 +1,4 @@
-#include "Aux.hpp"
+#include "AuxMod.hpp"
 #ifdef LO_SHARED_MIC
 #include <opxy/experimental/liminal_mic/PhysicalMic.hpp>
 #endif

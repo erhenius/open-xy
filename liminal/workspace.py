@@ -31,7 +31,7 @@ def verify(root, name):
 
 def checkout(name, fetch):
     pin = PINS[name]
-    dest = HOME / name
+    dest = HOME / ('aux-mod' if name == 'aux' else name)
     require(HOME.resolve() == HOME and not dest.is_symlink(), 'Redirected source folder')
     if not dest.exists():
         require(fetch, f'Missing {name}. Use --fetch to download its pinned sources.')

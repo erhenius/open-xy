@@ -5,7 +5,7 @@ from ..pipeline import ROOT, document
 
 PINS = document(ROOT / 'liminal/sources.json')
 UNITS = {'liminal_bar': ('bar_navigation', 'Bar.cpp'),
-         'liminal_aux': ('aux_modulation', 'Aux.cpp')}
+         'liminal_aux': ('aux_modulation', 'AuxMod.cpp')}
 
 
 def fingerprint(root):

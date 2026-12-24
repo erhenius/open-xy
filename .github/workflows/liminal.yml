@@ -22,8 +22,8 @@ jobs:
       - name: Check the real SDK subscriptions
         run: |
           python3.12 -B sdk.py test --extension local/liminal/bar/sdk2/bar_controls --allow-local-platform-extensions --no-cpu
-          python3.12 -B sdk.py test --extension local/liminal/aux/sdk2/aux_lfo --allow-local-platform-extensions --no-cpu
-          python3.12 -B sdk.py test --extension local/liminal/bar/sdk2/bar_controls --extension local/liminal/aux/sdk2/aux_lfo --allow-local-platform-extensions --no-cpu
+          python3.12 -B sdk.py test --extension local/liminal/aux-mod/sdk2/aux_lfo --allow-local-platform-extensions --no-cpu
+          python3.12 -B sdk.py test --extension local/liminal/bar/sdk2/bar_controls --extension local/liminal/aux-mod/sdk2/aux_lfo --allow-local-platform-extensions --no-cpu
 
   blackfin:
     runs-on: windows-latest
