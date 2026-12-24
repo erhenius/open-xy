@@ -2,7 +2,7 @@
 
 > **[Liminal Operator SDK 2 development branch](liminal/README.md)**
 > Select Morph, Bar Controls and AUX Mod independently. Start with the source checks.
-> Device integration is still in progress.
+> [Project save warning](liminal/README.md#project-compatibility) · Extra BAR notes and AUX modes can be lost on save.
 
 Write an instrument in C++, audition it in a browser, and build it into
 firmware for an OP-XY running OS 1.2.1. The same sound and display code

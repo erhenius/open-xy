@@ -8,6 +8,17 @@ Choose any combination of Morph, Bar Controls and AUX Mod. This branch is a deve
 | [bar](https://github.com/erhenius/OP-XY-Bar-Controls/tree/ee6b21a90e0340df4c6de0d77815afc6842f16a9/sdk2) | Immediate BAR chord adapter, queued release and guarded edit-page repair | Bind the immediate panel event and editor. The upper note banks and eight-bar save path still need platform support. |
 | [aux](https://github.com/erhenius/OP-XY-AUX-Modulation/tree/5646e96a99ebe08f7b010dd82c8cbecaab2803b0/sdk2) | M4 picker, motion, three modulation lanes, project data and physical mic listener | Connect the menu, project section, block transfer and enabled LFO callback. Standalone mic mode also needs a physical input feed. |
 
+## Project compatibility
+
+**Do not overwrite a project that uses the SDK 1.46 Bar Controls or AUX Mod data with a build from this branch.** Keep its original `.xy` and matching `.oxy` together. The public R31 writer knows about controller data. It does not yet round-trip the extra BAR banks or the AUX mode field, even when both source adapters are present.
+
+After fetching Bar Controls, run `python3.12 -IB liminal/retention.py` from the SDK root. This diagnostic uses temporary copies, the published OCTET fixture and the SDK's C++ project writer with simulated stock file operations. It accepts no user files. It reports what survived and is separate from the module link checks.
+
+- OCTET holds 958 extra 12-byte notes in eight companion sections. Track 4 uses `open-xy.bar-notes` without a suffix. The other tracks use their one-based number as a suffix. The current host writer omits all eight sections.
+- A second case keeps the simulated `.xy` byte-identical across the save. It includes the eight banks, a synthetic 48-byte `open-xy.control.lfoModes` field and the standard fixture controller payload. Only the controller payload survives. This isolates the writer from any project ID change. Hardware behavior remains untested.
+
+A future save implementation must account for the 64 KiB companion limit, preserve the correct project binding and establish whether an inactive bank still belongs to the edited pattern. Blindly copying an old bank onto a different pattern can restore unrelated notes.
+
 ## Get started
 
 Use Python 3.12, Git and a C++17 compiler. From the root of this branch, choose one command.
