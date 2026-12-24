@@ -164,7 +164,9 @@ class SampleServices(unittest.TestCase):
         self.run_fixture('sample_callbacks', ('sdk/platform/opxy-1.2.1/sample/SampleMachines.cpp',))
 
     def test_pad_shortcuts_clipboard_and_multi_edit(self):
-        self.run_fixture('drum_controls', ('sdk/platform/opxy-1.2.1/sample/SampleMachines.cpp',))
+        extra = ('sdk/platform/opxy-1.2.1/sample/SampleMachines.cpp',)
+        self.run_fixture('drum_controls', extra)
+        self.run_fixture('drum_controls', extra, ('OPXY_INSTRUMENT_INPUT=1',))
 
     def test_slicer_source_preview_matches_timestamp_rate_and_frozen_bounds(self):
         self.run_fixture('sample_preview')

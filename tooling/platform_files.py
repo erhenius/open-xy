@@ -16,7 +16,7 @@ DOMAINS = {
         'benchmark_effect.cpp.in', 'BenchmarkMix.hpp', 'benchmark_sample.cpp.in',
     ),
     'display': (
-        'ExtendedDrawing.hpp', 'ExtendedRetained.hpp', 'GlyphAtlas.hpp', 'PathGeometry.hpp',
+        'ExtendedDrawing.hpp', 'ExtendedRetained.hpp', 'GlyphAtlas.hpp', 'InstrumentOffer.hpp', 'PathGeometry.hpp',
         'RetainedDrawing.hpp', 'RgbaPalette.hpp', 'Screen.hpp', 'screen.svg', 'ScreenDrawing.hpp',
         'ScreenHeader.hpp', 'screen_hooks.s', 'screen_order.cpp.in', 'ScreenOrder.hpp', 'ScreenPlayer.hpp',
         'ScreenPlayerDrawing.hpp',
@@ -83,7 +83,8 @@ DOMAINS = {
     ),
     'track': (
         'AuxBrain.cpp', 'AuxBrain.hpp', 'aux_brain_hooks.s', 'aux_hooks.s', 'AuxMenu.cpp', 'aux_menu_hooks.s',
-        'AuxTracks.cpp', 'track_call.s', 'TrackControl.cpp', 'TrackControl.hpp', 'track_control_hooks.s',
+        'AuxTracks.cpp', 'GuardedEdits.inc', 'InstrumentPanel.hpp', 'PerformanceSources.inc', 'PresetStorage.inc',
+        'track_call.s', 'TrackControl.cpp', 'TrackControl.hpp', 'track_control_hooks.s',
         'TrackControlProject.cpp', 'track_hooks.s',
     ),
 }

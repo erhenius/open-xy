@@ -165,6 +165,14 @@ template <class Machine> struct ExtendedDrawing {
             extended_activation = activation;
             if (Machine::played_pad) played.valid = 0;
         }
+#ifdef LIMINAL_SWEEP_REUSE
+        static_assert(binding::full_canvas && !Frame::affine && !Frame::glyph_count &&
+                      Frame::node_count == 371 && Frame::text_count == 48, "Unexpected Morph frame");
+        // A different retained object cannot inherit the prior parking mask.
+        static Object* lastObject;
+        if (lastObject != o) extended_state.reuse = {};
+        lastObject = o;
+#endif
         draw::Input& input = extended_input;
         for (u32 i = 0; i < page_controls; ++i) {
             input.parameters[i] = controls.values[i];
@@ -197,8 +205,16 @@ template <class Machine> struct ExtendedDrawing {
         binding::snapshot_levels(extended_input);
         binding::display_render(&extended_state, &extended_input, &extended_frame);
         binding::finish_audio(extended_input);
+#ifdef LIMINAL_SWEEP_REUSE
+        if (!binding::display_valid(&extended_frame)) {
+            extended_state.reuse = {};
+            return;
+        }
+        extended_state.reuse.applyValidated<Renderer>(o,extended_frame);
+#else
         if (!binding::display_valid(&extended_frame)) return;
-        Renderer::apply(o, extended_frame);
+        Renderer::apply(o,extended_frame);
+#endif
         if (!binding::full_canvas && !controls.choosing) apply_header(&o->base, extended_frame);
     }
 

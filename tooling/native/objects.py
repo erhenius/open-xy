@@ -9,7 +9,7 @@ from .. import (
 )
 from ..firmware import active_services, hook_instruction, hook_symbol, hook_target
 from ..formats import elf32, elf_sections, require, sha
-from ..pipeline import check_patch_boundaries, config, execute, read
+from ..pipeline import ROOT, check_patch_boundaries, config, execute, read
 from .compile import compile_cxx, finish_machine_object
 from .layout import audio_entries
 from .settings import ALLOWED_SECTIONS, build_settings, fixed_after
@@ -72,9 +72,28 @@ def selected_members(directory, machines, profile, members):
     return [m for m in members if m not in runtime.LIBRARY or m in needed]
 
 
+def liminal_check_startup(units, inputs):
+    """Report each object requiring startup before the linker merges its sections."""
+    from ..local_platform import ACTIVE
+    from .layout import object_tables
+    if not any(name == 'sdk/extension_liminal_notes.o' for name, _, _ in units):
+        return
+    stage = ACTIVE.get()
+    failures = []
+    startup = {'.ctors', '.dtors', '.init_array', '.fini_array'}
+    for (name, _, step), data in zip(units, inputs, strict=True):
+        sections, _, _ = object_tables(data)
+        for section, _, size in sections:
+            if size and any(section == s or section.startswith(s + '.') for s in startup):
+                origin = stage.units[step][0].name if stage and step in stage.units else name
+                failures.append(f'{origin} {section} ({size} B)')
+    require(not failures, 'XY loader cannot initialize ' + ', '.join(failures))
+
+
 def runtime_objects(directory, gcc, tools, units, definitions):
     inputs = [read(Path(directory) / name) for name, _m, _step in units]
-    members = arithmetic_objects(directory, gcc, inputs, definitions)
+    liminal_check_startup(units, inputs)
+    members = arithmetic_objects(directory, gcc, inputs, definitions, units)
     for member in runtime.library_needed(inputs):
         source, symbol = runtime.LIBRARY[member]
         obj = Path(directory) / runtime.object_name(member)
@@ -87,14 +106,46 @@ def runtime_objects(directory, gcc, tools, units, definitions):
     return sorted(members)
 
 
-def arithmetic_objects(directory, gcc, inputs, definitions):
-    """The authenticated arithmetic runtime members the compiled units need, written beside
-    them in `directory`. The archive path is returned only after compiler_paths
-    authenticates it; integer-only builds never parse it or gain runtime objects."""
+def liminal_target_runtime(units, inputs, definitions):
+    """Read only the release host's authenticated Blackfin library for private Mac builds."""
+    from .. import local_platform, pipeline
+    from .settings import LIMINAL_FILES, LIMINAL_PROVIDER
+    stage = local_platform.ACTIVE.get()
+    items = [p for p in stage.items if p.name == LIMINAL_PROVIDER] if stage else []
+    require(pipeline.host_platform() == 'darwin-arm64' and len(items) == 1 and
+            any(name == 'sdk/extension_liminal_notes.o' for name, _, _ in units),
+            'This compiler profile has no authenticated arithmetic runtime')
+    stage.verify()
+    files = ''.join(f'{name} {digest}\n' for name, digest in sorted(items[0].files.items()))
+    require(sha(files.encode()) == LIMINAL_FILES, 'Review changed final note provider sources')
+    # Show the actual outstanding imports, even if a later link check stops.
+    defined = set(definitions)
+    origins = []
+    for (name, _, _), data in zip(units, inputs, strict=True):
+        exports, imports = runtime.symbols(data)
+        defined.update(exports)
+        origins.append((name, imports))
+    for name, imports in origins:
+        missing = sorted(s for s in imports - defined if s.startswith('___'))
+        if missing:
+            print('Blackfin imports | ' + name + ' | ' + ', '.join(missing), flush=True)
+    pins = pipeline.toolchains()
+    expected = pins['hosts'][pins['release']]['compiler'][runtime.ARCHIVE]
+    source = ROOT / 'local/liminal_notes' / runtime.ARCHIVE
+    require(source.is_file() and not source.is_symlink() and source.resolve() == source,
+            'Missing private Blackfin target library. Run the module check with --fetch.')
+    data = read(source)
+    require(sha(data) == expected, 'Private Blackfin library hash mismatch')
+    return data
+
+
+def arithmetic_objects(directory, gcc, inputs, definitions, units=()):
+    """Keep the native compiler archive first and load helpers only on actual demand."""
     if not runtime.needs_runtime(inputs, definitions):
         return []
-    require(gcc['runtime'] is not None, 'This compiler profile has no authenticated arithmetic runtime')
-    archive = runtime.archive_members(read(gcc['runtime']))
+    data = (read(gcc['runtime']) if gcc['runtime'] is not None
+            else liminal_target_runtime(units, inputs, definitions))
+    archive = runtime.archive_members(data)
     candidates = {name: runtime.normalize_member(data) for name, data in archive.items()
                   if name.endswith('.o') and name[:-2] in runtime.MEMBERS}
     members = runtime.select(inputs, candidates, definitions)

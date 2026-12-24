@@ -92,6 +92,111 @@ def subset(machines, chosen, chosen_extensions=None):
                       collection_inputs(machines))
 
 
+# Private native service for one reviewed Morph collection. These are SDK
+# declarations, never addresses or instructions supplied by an extension.
+# Keep the ordinary profile and the general local hook schema unchanged.
+LIMINAL_PROVIDER = 'liminal_notes'
+LIMINAL_SERVICE = 'liminal_final_notes'
+LIMINAL_FILES = 'e36f039e977c606b3335ea1a986e50771b25259d1fef6e6511f33e2d5174ae72'
+LIMINAL_SITES = (
+    ('liminal_final_attack',  0x8d4dc4de, 0x11373a),
+    ('liminal_final_release', 0x8d4dc526, 0x113782),
+    ('liminal_final_clear',   0x8d4dc5b2, 0x11380e),
+)
+
+
+def instrument_sample_input(profile, machines):
+    """Reuse the SDK's sampler M1 event for a controller-only collection."""
+    from ..firmware import active_services
+    from .services import service_users
+    if not any('instrumentInput' in getattr(m, 'experimental', ()) for m in machines):
+        return profile
+    if 'samples' in active_services(profile, service_users(machines)):
+        return profile
+    service = 'liminal_sampler_input'
+    rows = list(profile['patches'])
+    found = [i for i, p in enumerate(rows) if p.get('symbol') == 'sdk_sample_page_turn']
+    require(len(found) == 1 and service not in profile['services'], 'Expected one SDK sampler turn')
+    row = rows[found[0]]
+    require(row.get('service') == 'samples' and row.get('call') and not row.get('symbols'),
+            'Review sampler dispatch on this SDK')
+    rows[found[0]] = dict(row, service=service, symbol='sdk_instrument_sample_turn')
+    return {**profile, 'patches': rows,
+            'services': {**profile['services'], service: ['controlNotes']}}
+
+
+SPRAY_SERVICE = 'liminal_spray_voice'
+
+
+def spray_profile(profile, item):
+    """Reuse the original Hocket audio registrations. Keep the existing renderer
+    slot unique and independent from the deprecated idle send optimization."""
+    import json
+    from ..formats import sha
+    raw = (item.root/'SpraySites.json').read_bytes()
+    require(sha(raw)=='980f7f9488d400a7215d26388150697668a51e335f5d9375076c6803039e1603',
+            'Review Hocket audio source declarations')
+    info = json.loads(raw)
+    rows = list(profile['patches'])
+    services = dict(profile['services'])
+    require(SPRAY_SERVICE not in services and not any(
+        p.get('symbol','').startswith('sdk_hprobe_') for p in rows), 'Duplicate Spray provider')
+    renderer = [p for p in rows if p.get('symbol')=='sdk_idle_render']
+    require(len(renderer)==1, 'Expected one SDK voice renderer')
+    old = renderer[0]
+    require(old.get('service')=='idle' and old.get('call') is True and not old.get('symbols') and
+            [old['address'],old['file_offset'],old['before'],'sdk_hprobe_render']==info[-1],
+            'Review the voice renderer against the Hocket source')
+    # This profile exists only during an authenticated liminal_notes session.
+    # Hocket delegates to idle when it is linked. Never enable idle as a dependency.
+    services[SPRAY_SERVICE]=['extension']
+    rows[rows.index(old)]=dict(old, service=SPRAY_SERVICE, symbol=info[-1][-1])
+    for address,offset,before,symbol in info[:-1]:
+        rows.append(dict(kind='hook',address=address,file_offset=offset,before=before,
+                         length=len(bytes.fromhex(before)),call=True,service=SPRAY_SERVICE,symbol=symbol))
+    return {**profile, 'patches':rows, 'services':services}
+
+
+def liminal_profile(profile, stage, machines):
+    """Select all three reviewed calls or none. Preserve SDK reconstruction and stock validation."""
+    from ..formats import sha
+    from ..pipeline import check_patch_boundaries, reviewed_profile_sha256
+    items = [i for i in stage.items if i.name == LIMINAL_PROVIDER]
+    if not items:
+        return profile
+    require(len(items) == 1 and profile['id'] == TARGET and reviewed_profile_sha256() ==
+            '753ee24b9d492ec3a70d3712d5f0f773e0a74e39f7dc88cb695018539d48126e',
+            'Review final note delivery against this SDK profile')
+    item = items[0]
+    require(not item.redirects and any(m.id == 'morphcapture' and m.manifest_kind == 'controller' and
+            {'store', 'play'} <= set(m.definition['resources'].get('trackControl', {}).get('writes', [])) and
+            m.root.resolve() / 'platform' / LIMINAL_PROVIDER == item.root for m in machines)
+            and any(e.id == LIMINAL_PROVIDER for e in linked_extensions(machines)),
+            'Final notes require the private Morph controller and its clock')
+    stage.verify()
+    files = ''.join(f'{name} {digest}\n' for name, digest in sorted(item.files.items()))
+    expected = '08bba4722b170472fb6de92798fb147fe17a3d68a71f6e5072b7faf2cc551eff' if any(i.name=='liminal_triggers' for i in stage.items) else LIMINAL_FILES
+    require(sha(files.encode()) == expected, 'Review changed final note provider sources')
+    names = {name for name, _, _ in LIMINAL_SITES}
+    require(LIMINAL_SERVICE not in profile['services'] and not any(
+        p.get('symbol') in names or names.intersection(p.get('symbols', {}).values())
+        for p in profile['patches']), 'Duplicate final note service or symbol')
+    # The pinned 1.46 senders each use one absolute CALL.A. All eight bytes
+    # participate in normal SDK preimage validation and reconstruction.
+    extra = [dict(kind='hook', address=hex(address), file_offset=hex(offset),
+                  length=8, before='00dea011c00e0000', symbol=symbol,
+                  service=LIMINAL_SERVICE, call=True)
+             for symbol, address, offset in LIMINAL_SITES]
+    result = {**profile, 'patches': [*profile['patches'], *extra],
+              'services': {**profile['services'], LIMINAL_SERVICE: ['extension']}}
+    # The full sample service already offers physical turns to InstrumentPanel.
+    # An isolated controller needs only that one existing SDK input path.
+    result = instrument_sample_input(result, machines)
+    result = spray_profile(result, item)
+    check_patch_boundaries(result, len(profile['patches']) + 3 + 5)
+    return result
+
+
 def configuration(entries=None, layout=None, memory=STANDARD, late=False):
     """The profile for the chosen memory (memory.memory_profile), the collection's machines
     numbered by the layout (a Collection, carrying its extensions), and their link-time IDs.
@@ -151,9 +256,11 @@ def configuration(entries=None, layout=None, memory=STANDARD, late=False):
     # builder's larger-memory option links its units built for it (builder/core.mjs memoryKit).
     profile = memory_profile(profile, memory)
     if stage := local_platform.ACTIVE.get():
-        profile = stage.profile(profile)
+        profile = liminal_profile(stage.profile(profile), stage, machines)
     definitions = dict(DEFINITIONS)
-    if audio_telemetry.users(machines):
+    from .mic_transport import with_transport
+    profile, mic_transport = with_transport(profile, stage, machines)
+    if mic_transport or audio_telemetry.users(machines):
         definitions.update(TELEMETRY_DEFINITIONS)
     if rom_float.users(machines):
         definitions.update(rom_float.definitions(profile))

@@ -272,7 +272,7 @@ EFFECT_BUFFER_LIMIT = EFFECT_BUFFER_BYTES
 # A synth's optional GUI-side track control (opxy/track_control.hpp): its state.
 CONTROL_FIELDS = ('stateBytes', 'stateAlignment')
 # Optional: whether only one copy runs, and the data kept with a project.
-CONTROL_OPTIONS = ('unique', 'savedBytes', 'aux', 'sharedLfo', 'inputNotes', 'writes')
+CONTROL_OPTIONS = ('unique', 'savedBytes', 'aux', 'sharedLfo', 'inputNotes', 'writes', 'presetPrefix')
 # The most a track control machine keeps with a project (opxy::control::saved_capacity).
 SAVED_CAPACITY = TRACK_SAVED_BYTES
 DISPLAY_FORMATS = ('ratio', 'percent', 'bipolar', 'duration', 'semitones', 'enum', 'division')
@@ -699,6 +699,10 @@ def validate_synth_resources(resources):
     require(0 < resources['outputPeakQ31'] <= 0x7fffffff, 'Invalid oscillator output headroom')
     if 'trackControl' in resources:
         control = resources['trackControl']
+        if isinstance(control, dict) and 'presetPrefix' in control:
+            prefix = control['presetPrefix']
+            require(isinstance(prefix, str) and re.fullmatch(r'[a-z][a-z0-9_]{0,14}', prefix),
+                    'Invalid trackControl presetPrefix')
         present = tuple(k for k in CONTROL_OPTIONS if isinstance(control, dict) and k in control)
         keys(control, CONTROL_FIELDS + present, 'trackControl')
         require(type(control['stateBytes']) is int and type(control['stateAlignment']) is int and
@@ -743,6 +747,13 @@ def extended_display(display):
             any(display.get(k, 0) > DISPLAY_LIMITS[k][1] for k in EXTENDED_LIMITS))
 
 
+def compact_canvas(display):
+    """The Morph controller keeps the plain, closed, filled path contract."""
+    return (tuple(k for k in EXTENDED_KEYS if k in display) == ('fullCanvas',)
+            and display['fullCanvas'] == 1 and (display['nodes'], display['paths'],
+            display['points'], display['palette'], display['texts']) == (371, 4, 64, 8, 48))
+
+
 def validate_display(display, kind=None):
     require(not (isinstance(display, dict) and 'kind' in display),
             'This display uses a contract from before SDK 1.0: see docs/migration/v1-to-v2.md')
@@ -756,6 +767,13 @@ def validate_display(display, kind=None):
             'Extended drawing is for synth, controller, effect, drum kit and note player screens')
     for name, (low, high) in DISPLAY_LIMITS.items():
         high = EXTENDED_LIMITS.get(name, high) if extended else high
+        # A compact plain controller can trade 128 node slots for 16 text slots.
+        # Both the retained object and frame fit their legacy upper bounds.
+        if name == 'texts' and kind == 'controller' and not extended and display['nodes'] <= 384:
+            high = 48
+        # Morph's full canvas uses the same compact node layout, without a header.
+        if name == 'texts' and kind == 'controller' and compact_canvas(display):
+            high = 48
         low = 0 if name == 'palette' and display.get('affine') else low
         require(type(display[name]) is int and low <= display[name] <= high,
                 'Display %s must be %d..%d' % (name, low, high))

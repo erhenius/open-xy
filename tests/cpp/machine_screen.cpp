@@ -51,6 +51,35 @@ int main()
     detail::abi::TrackOverlay writes{};
     track_control::Input input{tick};
     track_control::Overlay out{writes, {true, true, true}};
+    const auto request = [](const track_control::InstrumentFrame&) { return true; };
+    const auto selected = [](core::Optional<hardware::InstrumentTrack>, bool) {};
+    OPXY_REQUIRE(!out.offerInstrumentScreen(request, selected));
+    track_control::Overlay enabled{writes, {}, [](const track_control::InstrumentScreen& hooks) {
+        OPXY_REQUIRE(hooks.request && hooks.selected);
+    }};
+    OPXY_REQUIRE(!enabled.offerInstrumentScreen(nullptr, selected));
+    OPXY_REQUIRE(!enabled.offerInstrumentScreen(request, nullptr));
+    OPXY_REQUIRE(enabled.offerInstrumentScreen(request, selected));
+    track_control::InstrumentInput handlers{[](const track_control::PanelEvent&) { return true; },
+                                            [](core::Span<const track_control::PanelEvent>) {}, []() {}};
+    OPXY_REQUIRE(!enabled.offerInstrumentScreen(request, selected, handlers));
+    track_control::Overlay interactive{writes, {}, [](const track_control::InstrumentScreen& hooks) {
+        OPXY_REQUIRE(hooks.input.claim && hooks.input.receive && hooks.input.cancel);
+    }, true};
+    OPXY_REQUIRE(interactive.offerInstrumentScreen(request, selected, handlers));
+    track_control::Overlay mapped{writes, {}, [](const track_control::InstrumentScreen& hooks) {
+        OPXY_REQUIRE(hooks.input.layout && hooks.input.bankButton);
+    }, true, true};
+    handlers.bankButton = core::Optional<hardware::Encoder>{hardware::Encoder::DarkGray};
+    OPXY_REQUIRE(!mapped.offerInstrumentScreen(request, selected, handlers));
+    handlers.layout = [](const track_control::InstrumentLayout&) {};
+    OPXY_REQUIRE(!interactive.offerInstrumentScreen(request, selected, handlers));
+    OPXY_REQUIRE(mapped.offerInstrumentScreen(request, selected, handlers));
+    handlers.bankButton = core::Optional<hardware::Encoder>{static_cast<hardware::Encoder>(4)};
+    OPXY_REQUIRE(!mapped.offerInstrumentScreen(request, selected, handlers));
+    handlers = {handlers.claim, handlers.receive, handlers.cancel};
+    handlers.cancel = nullptr;
+    OPXY_REQUIRE(!interactive.offerInstrumentScreen(request, selected, handlers));
     const hardware::InstrumentTrack target{hardware::InstrumentId::Track5};
     constexpr auto cutoff = hardware::TrackParameter::FilterCutoff;
     tick.values[4][16] = 123;

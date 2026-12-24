@@ -4,7 +4,7 @@ import re
 import xml.etree.ElementTree as ET
 from .. import extensions, screen, stock_content
 from ..adapters import aux_preset_files, catalog_entry, check_aux_presets, preset_files
-from ..definitions import extended_display, paged
+from ..definitions import compact_canvas, extended_display, paged
 from ..formats import require, sha
 from ..machines import by_kind, sample_path
 from ..pipeline import read
@@ -149,7 +149,7 @@ def check_rgba(by_id, prefix, display):
 
 def check_outlines(by_id, prefix, display):
     """Drawing paths are the first nodes: exactly M, (points - 1) L and Z; filled paths must enclose area."""
-    if extended_display(display):
+    if extended_display(display) and not compact_canvas(display):
         return check_extended_outlines(by_id, prefix, display)
     points = display['points']
     for name in display_ids(prefix, display)[:display['paths']]:

@@ -152,6 +152,16 @@ inline u32 set_parameter(u32 project, u32 track, u32 index, i32 value) {
 /// @brief Stock track index for this operation.
 /// @return Index of the track currently selected in the UI.
 inline u32 selected_track() { return stock<u32()>(0x8d4d6f14)(); }
+/// Stock instrument controller at the top of the GUI stack.
+const u32 kInstrumentController = 0x8400dff8;
+/// Vtable of the auxiliary-track controller, including the send FX page.
+const u32 kAuxControllerVtable = 0x0803fb6c;
+/// Vtable of the controller showing the track's note-player page.
+const u32 kPlayerController = 0x8400d320;
+/// Selected module on an instrument, zero for M1 through three for M4.
+const u32 kInstrumentPage = 0x080238bc;
+/// @return The current foreground controller's vtable on the GUI thread.
+inline u32 top_controller_vtable() { return *stock<const u32*()>(0x8c0944b0)(); }
 /// @brief Check the shift held condition for stock.
 /// @return True when `stock<u32()>(0x8d51f184)() != 0`.
 inline bool shift_held() { return stock<u32()>(0x8d51f184)() != 0; }

@@ -9,7 +9,7 @@ import unittest
 from platform_fixture import copy_unit
 
 from tooling import native, records
-from tooling.adapters import control_callbacks, generate_control, generate_track_controls
+from tooling.adapters import control_callbacks, generate_control, generate_screen_order, generate_track_controls
 from tooling.definitions import hidden_pages, validate_definition
 from tooling.formats import ldr, mapped_offset, sha
 from tooling.pipeline import ROOT, config
@@ -85,6 +85,77 @@ class TrackControl(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='track-control-') as folder:
             self.assertIn(', false, true}', generate_track_controls(folder, [synth]).read_text(encoding='utf-8'))
         self.assertIn(', false, true}', records.render(synth))
+
+    def test_instrument_screen_is_opt_in_for_each_controller(self):
+        from dataclasses import replace
+        from tooling.machines.features import machine_features
+        manifest = {'kind': 'controller', 'experimental': ['instrumentScreen']}
+        machine = fixture('probesynth')
+        with self.assertRaisesRegex(ValueError, 'instrumentScreen'):
+            machine_features(manifest, (2, 0), machine.definition, False)
+        machine = replace(machine, sdk=(2, 0), manifest_kind='controller', definition=with_control(machine.definition, {
+            'stateBytes': 8, 'stateAlignment': 4, 'unique': True, 'aux': [12]}))
+        with self.assertRaisesRegex(ValueError, 'SDK 2'):
+            machine_features(manifest, (1, 46), machine.definition, False)
+        flag = '-DOPXY_INSTRUMENT_SCREEN=1'
+        with tempfile.TemporaryDirectory() as directory:
+            def binding():
+                return generate_control(directory, machine).read_text(encoding='utf-8')
+            self.assertNotIn('sdk_control_offer_screen', binding())
+            self.assertNotIn(flag, native.sdk_unit_defines(config(), [machine]))
+            names = machine_features(manifest, machine.sdk, machine.definition, False)
+            machine = replace(machine, experimental=names)
+            self.assertIn('sdk_control_offer_screen', binding())
+            self.assertIn(flag, native.sdk_unit_defines(config(), [machine]))
+            input_flag = '-DOPXY_INSTRUMENT_INPUT=1'
+            self.assertNotIn(input_flag, native.sdk_unit_defines(config(), [machine]))
+            self.assertNotIn('sdk_control_offer_screen, true', binding())
+            with self.assertRaisesRegex(ValueError, 'requires instrumentScreen'):
+                machine_features({'experimental': ['instrumentInput']}, machine.sdk, machine.definition, False)
+            manifest['experimental'].append('instrumentInput')
+            names = machine_features(manifest, machine.sdk, machine.definition, False)
+            machine = replace(machine, experimental=names)
+            self.assertIn('sdk_control_offer_screen, true', binding())
+            self.assertIn(input_flag, native.sdk_unit_defines(config(), [machine]))
+            map_flag = '-DOPXY_INSTRUMENT_MAPPING=1'
+            self.assertNotIn(map_flag, native.sdk_unit_defines(config(), [machine]))
+            self.assertNotIn('sdk_control_offer_screen, true, true', binding())
+            with self.assertRaisesRegex(ValueError, 'requires instrumentInput'):
+                machine_features({'experimental': ['instrumentScreen', 'instrumentMapping']},
+                                 machine.sdk, machine.definition, False)
+            manifest['experimental'].append('instrumentMapping')
+            names = machine_features(manifest, machine.sdk, machine.definition, False)
+            machine = replace(machine, experimental=names)
+            self.assertIn('sdk_control_offer_screen, true, true', binding())
+            self.assertIn(map_flag, native.sdk_unit_defines(config(), [machine]))
+            services = native.active_services(config(), native.service_users([machine]))
+            self.assertTrue({'control_keys', 'control', 'extensions'} <= set(services))
+            self.assertIn('extension_stock', {step for _name, _m, step in native.plan([machine])})
+
+    def test_guarded_edits_have_an_independent_sdk2_opt_in(self):
+        from dataclasses import replace
+        from tooling.machines.features import machine_features
+        manifest = {'kind': 'controller', 'experimental': ['guardedEdits']}
+        m = fixture('probesynth')
+        with self.assertRaisesRegex(ValueError, 'unique trackControl'):
+            machine_features(manifest, (2, 0), m.definition, False)
+        m = replace(m, sdk=(2, 0), manifest_kind='controller', definition=with_control(m.definition, {
+            'stateBytes': 8, 'stateAlignment': 4, 'unique': True, 'aux': [12]}))
+        with self.assertRaisesRegex(ValueError, 'SDK 2'):
+            machine_features(manifest, (1, 46), m.definition, False)
+        flag = '-DOPXY_GUARDED_EDITS=1'
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertNotIn(flag, native.sdk_unit_defines(config(), [m]))
+            self.assertNotIn('sdk_control_edits', generate_control(folder, m).read_text(encoding='utf-8'))
+            for names, args in [([], 'nullptr, false, false'),
+                                (['instrumentScreen'], 'sdk_control_offer_screen, false, false'),
+                                (['instrumentScreen', 'instrumentInput'], 'sdk_control_offer_screen, true, false'),
+                                (['instrumentScreen', 'instrumentInput', 'instrumentMapping'],
+                                 'sdk_control_offer_screen, true, true')]:
+                manifest['experimental'] = ['guardedEdits', *names]
+                opt = replace(m, experimental=machine_features(manifest, m.sdk, m.definition, False))
+                self.assertIn(flag, native.sdk_unit_defines(config(), [opt]))
+                self.assertIn(args + ', sdk_control_edits', generate_control(folder, opt).read_text(encoding='utf-8'))
 
     def test_only_the_machines_record_names_its_track_control_callbacks(self):
         synth = copy.deepcopy(fixture('probesynth'))
@@ -308,9 +379,101 @@ class TrackControl(unittest.TestCase):
 
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_real_platform_adapter_overlays_and_restores(self):
+        self.run_gui_tick([])
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_instrument_panel_ownership(self):
+        self.run_gui_tick(['-DOPXY_INSTRUMENT_INPUT=1'])
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_instrument_mapping_ownership(self):
+        self.run_gui_tick(['-DOPXY_INSTRUMENT_INPUT=1', '-DOPXY_INSTRUMENT_MAPPING=1'])
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_guarded_edits(self):
+        self.run_gui_tick(['-DOPXY_GUARDED_EDITS=1'])
+        self.run_gui_tick(['-DOPXY_GUARDED_EDITS=1', '-DOPXY_INSTRUMENT_INPUT=1',
+                           '-DOPXY_INSTRUMENT_MAPPING=1'])
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_performance_sources(self):
+        self.run_gui_tick(['-DOPXY_PERFORMANCE_SOURCES=1', '-DOPXY_PERFORMANCE_MIDI=1',
+                           '-DOPXY_PERFORMANCE_PAD=1'])
+
+    @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
+    def test_preset_storage(self):
+        self.run_gui_tick(['-DOPXY_PRESET_STORAGE=1'])
+        self.run_gui_tick(['-DOPXY_PRESET_STORAGE=1', '-DOPXY_GUARDED_EDITS=1', '-DOPXY_PERFORMANCE_SOURCES=1',
+                           '-DOPXY_PERFORMANCE_MIDI=1', '-DOPXY_PERFORMANCE_PAD=1'])
+
+    def test_preset_storage_opt_in(self):
+        from dataclasses import replace
+        from tooling.adapters.controls import check_track_controls, track_control_row
+        from tooling.machines.features import machine_features
+        manifest = {'kind': 'controller', 'experimental': ['presetStorage']}
+        m = fixture('probesynth')
+        control = {'stateBytes': 8, 'stateAlignment': 4, 'unique': True, 'aux': [12], 'savedBytes': 7136}
+        for prefix in ('', 'bad/a', 'AA', False, 'x' * 16):
+            with self.assertRaisesRegex(ValueError, 'presetPrefix'):
+                validate_definition(with_control(m.definition, dict(control, presetPrefix=prefix)), 'synth')
+        for prefix in (None, 'other'):
+            with self.assertRaisesRegex(ValueError, 'presetPrefix'):
+                machine_features(manifest, (2, 0), with_control(m.definition, dict(control, presetPrefix=prefix)), False)
+        definition = with_control(m.definition, dict(control, presetPrefix='probe'))
+        validate_definition(definition, 'synth')
+        for v in [(1, 46), (2, 0)]:
+            with self.assertRaisesRegex(ValueError, 'opt-in'):
+                machine_features({}, v, definition, False)
+        with self.assertRaisesRegex(ValueError, 'unique trackControl'):
+            machine_features(manifest, (2, 0), with_control(definition, {'presetPrefix': 'probe'}), False)
+        opt = replace(m, sdk=(2, 0), manifest_kind='controller', definition=definition,
+                      experimental=machine_features(manifest, (2, 0), definition, False))
+        with self.assertRaisesRegex(ValueError, 'unique in the build'):
+            check_track_controls([opt, opt])
+        self.assertIn(', 5}', str(track_control_row(opt)))
+        with tempfile.TemporaryDirectory() as folder:
+            code = generate_control(folder, opt).read_text(encoding='utf-8')
+            self.assertIn('nullptr, false, false, nullptr, nullptr, sdk_control_presets', code)
+            self.assertIn('control_save(states[0], data, 7136)', code)
+            self.assertIn('-DOPXY_PRESET_STORAGE=1', native.sdk_unit_defines(config(), [opt]))
+            self.assertNotIn('-DOPXY_PRESET_STORAGE=1', native.sdk_unit_defines(config(), [m]))
+
+    def test_performance_sources_opt_in(self):
+        from dataclasses import replace
+        from tooling.machines.features import machine_features
+        manifest = {'kind': 'controller', 'experimental': ['performanceSources']}
+        m = fixture('probesynth')
+        with self.assertRaisesRegex(ValueError, 'unique trackControl'):
+            machine_features(manifest, (2, 0), m.definition, False)
+        with self.assertRaisesRegex(ValueError, 'SDK 2'):
+            machine_features(manifest, (1, 46), m.definition, False)
+        m = replace(m, sdk=(2, 0), manifest_kind='controller', definition=with_control(m.definition, {
+            'stateBytes': 8, 'stateAlignment': 4, 'unique': True, 'aux': [12]}))
+        flag = '-DOPXY_PERFORMANCE_'
+        profile = config()
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertNotIn('sdk_control_performance', generate_control(folder, m).read_text(encoding='utf-8'))
+            self.assertNotIn(flag+'SOURCES=1', native.sdk_unit_defines(profile, [m]))
+            for extras, args in [([], 'nullptr, false, false, nullptr'),
+                                 (['guardedEdits', 'instrumentScreen', 'instrumentInput', 'instrumentMapping'],
+                                  'sdk_control_offer_screen, true, true, sdk_control_edits')]:
+                manifest['experimental'] = ['performanceSources', *extras]
+                opt = replace(m, experimental=machine_features(manifest, m.sdk, m.definition, False))
+                code = generate_control(folder, opt).read_text(encoding='utf-8')
+                self.assertIn(args + ', sdk_control_performance', code)
+                flags = native.sdk_unit_defines(profile, [opt])
+                self.assertIn(flag+'SOURCES=1', flags)
+                self.assertNotIn(flag+'PAD=1', flags)
+                self.assertNotIn(flag+'MIDI=1', flags)
+                for symbol, route in [('sdk_aux_midi_control', 'MIDI'), ('sdk_aux_pitch_contact', 'PAD')]:
+                    dev = dict(profile, patches=[*profile['patches'], {'symbol': symbol}])
+                    self.assertIn(flag+route+'=1', native.sdk_unit_defines(dev, [opt]))
+
+    def run_gui_tick(self, flags):
         platform = ROOT / 'sdk/platform/opxy-1.2.1'
         with tempfile.TemporaryDirectory(prefix='track-control-') as directory:
             folder = Path(directory)
+            copy_unit(folder, 'InstrumentPanel.hpp')
             # Substitute only the stock-address boundary, as other SDK fixtures do.
             stock = (platform / platform_files.relative('Stock.hpp')).read_text(encoding='utf-8')
             stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
@@ -320,11 +483,13 @@ class TrackControl(unittest.TestCase):
                                       'reinterpret_cast<' + pointer + '>(host_stock_address(address))')
             (folder / 'Stock.hpp').write_text(stock, encoding='utf-8')
             (folder / 'TrackControl.cpp').write_bytes((platform / platform_files.relative('TrackControl.cpp')).read_bytes())
+            generate_screen_order(folder)
             binary = folder / ('test.exe' if os.name == 'nt' else 'test')
             hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
             result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
                 '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
-                str(ROOT / 'tests/fixtures/track_control.cpp'), '-o', str(binary)],
+                '-DOPXY_INSTRUMENT_SCREEN=1', *flags, str(ROOT / 'tests/fixtures/track_control.cpp'),
+                str(folder / 'screen_order.cpp'), '-o', str(binary)],
                 capture_output=True, text=True, timeout=120, **hidden)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30, **hidden)
@@ -333,8 +498,9 @@ class TrackControl(unittest.TestCase):
     @unittest.skipUnless(HOST_CXX, 'No working host C++ compiler (set OPXY_TEST_HOST_CXX)')
     def test_real_aux_and_instrument_page_dispatch(self):
         platform = ROOT / 'sdk/platform/opxy-1.2.1'
-        for unit in ('synth_pages', 'aux_tracks'):
-            with self.subTest(unit=unit), tempfile.TemporaryDirectory(prefix='page-dispatch-') as directory:
+        for unit, flags in [('synth_pages', []), ('aux_tracks', []),
+                            ('aux_tracks', ['-DOPXY_PERFORMANCE_SOURCES=1'])]:
+            with self.subTest(unit=unit, flags=flags), tempfile.TemporaryDirectory(prefix='page-dispatch-') as directory:
                 folder = Path(directory)
                 stock = (platform / platform_files.relative('Stock.hpp')).read_text(encoding='utf-8')
                 stock = stock.replace('typedef __UINTPTR_TYPE__ Address;',
@@ -349,7 +515,7 @@ class TrackControl(unittest.TestCase):
                 hidden = dict(creationflags=subprocess.CREATE_NO_WINDOW) if os.name == 'nt' else {}
                 result = subprocess.run([HOST_CXX, PORTABLE_STD, '-O2', '-Wall', '-Werror',
                     '-I' + str(folder), '-I' + str(ROOT / 'sdk/include'), *platform_files.FLAGS,
-                    str(ROOT / 'tests/fixtures' / (unit + '.cpp')), '-o', str(binary)],
+                    *flags, str(ROOT / 'tests/fixtures' / (unit + '.cpp')), '-o', str(binary)],
                     capture_output=True, text=True, timeout=120, **hidden)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30, **hidden)

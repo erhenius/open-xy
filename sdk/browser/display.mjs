@@ -344,10 +344,13 @@ export class SvgDisplay {
     const { nodes, texts, palette, paths, points, glyphSources = [] } = bindings;
     // Extended: an extended key, or more paths or points than a plain display holds.
     this.extended = EXTENDED.some(key => key in bindings) || paths > 4 || points > 64;
+    const compactCanvas = bindings.fullCanvas === 1 && Array.isArray(nodes) && nodes.length === 371 &&
+      paths === 4 && points === 64 && Array.isArray(palette) && palette.length === 8 &&
+      !EXTENDED.some(key => key !== 'fullCanvas' && key in bindings);
     if (!Array.isArray(nodes) || !Array.isArray(texts) || !Array.isArray(palette) ||
         !Number.isInteger(paths) || paths < 0 || paths > (this.extended ? 32 : 4) || paths > nodes.length ||
         !Number.isInteger(points) || (this.extended ? false : paths ? points < 2 || points > 64 : points !== 0) ||
-        nodes.length < 1 || nodes.length > 512 || texts.length > 32 || palette.length < (this.extended ? 0 : 1) ||
+        nodes.length < 1 || nodes.length > 512 || texts.length > ((!this.extended && nodes.length <= 384) || compactCanvas ? 48 : 32) || palette.length < (this.extended ? 0 : 1) ||
         palette.length > 16) {
       throw new Error('Unsupported retained asset bindings');
     }

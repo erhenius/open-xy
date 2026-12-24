@@ -194,6 +194,17 @@ def generate_control(directory, m):
     control, namespace, p = track_control(m), m.definition['id'], m.prefix
     copies = 1 if control.get('unique') else 16  # a copy per track, aux tracks included
     v2 = m.sdk[0] == 2
+    features = m.experimental if v2 else ()
+    # Keep positional defaults for omitted services when a later service is present.
+    args = [('instrumentScreen', 'sdk_control_offer_screen', 'nullptr'),
+            ('instrumentInput', 'true', 'false'),
+            ('instrumentMapping', 'true', 'false'),
+            ('guardedEdits', 'sdk_control_edits', 'nullptr'),
+            ('performanceSources', 'sdk_control_performance', 'nullptr'),
+            ('presetStorage', 'sdk_control_presets', 'nullptr')]
+    while args and args[-1][0] not in features:
+        args.pop()
+    offer = ''.join(', ' + (on if name in features else off) for name, on, off in args)
     prepare = discard = ''
     if v2:
         # Use named fields so a change to the C++ struct order cannot grant another operation.
@@ -201,7 +212,7 @@ def generate_control(directory, m):
         grants = control.get('writes', ())
         prepare = '    opxy::track_control::Overlay::Permissions permissions{};\n'
         prepare += ''.join(f'    permissions.{op} = true;\n' for op in roles.CONTROL_WRITES if op in grants)
-        prepare += '    opxy::track_control::Overlay writes{*overlay, permissions};\n'
+        prepare += f'    opxy::track_control::Overlay writes{{*overlay, permissions{offer}}};\n'
         discard = ''.join(f'    overlay->{field} = 0;\n'
                           for field, op in roles.OVERLAY_PERMISSIONS.items() if op not in grants)
     source = render('track_control',
@@ -237,6 +248,8 @@ def check_track_controls(machines):
     """Shift + M1 on an aux track lists its stock role and every machine that may take it over
     (AuxTracks.cpp, kChoices): refuse a collection whose list would not fit."""
     from . import AUX_CHOICES, AUX_ROLES
+    prefixes = [track_control(m)['presetPrefix'] for m in machines if 'presetPrefix' in track_control(m)]
+    require(len(set(prefixes)) == len(prefixes), 'A presetPrefix must be unique in the build')
     for m in machines:
         require(not track_control(m).get('aux') or m.id not in AUX_ROLES.values(),
                 f'A machine that takes over aux tracks is not named as a stock role ({m.id})')
@@ -264,6 +277,8 @@ def track_control_row(m):
     unique = 'true' if track_control(m).get('unique') else 'false'
     shared_lfo = 'true' if track_control(m).get('sharedLfo') else 'false'
     input_notes = 'true' if track_control(m).get('inputNotes') else 'false'
+    prefix = track_control(m).get('presetPrefix')
+    storage = f', {len(prefix)}' if prefix and 'presetStorage' in getattr(m, 'experimental', ()) else ''
     # The aux tracks it may take over, by index; there it shows its own page
     # and starts from its defaults, as stock applies them on tracks 1-8.
     aux = sum(1 << (t - 1) for t in track_control(m).get('aux', ()))
@@ -277,7 +292,7 @@ def track_control_row(m):
             'A machine that takes over aux tracks names its presets in at most 15 characters')
     return Row(tuple(declarations),
                f'{{{p}_engine_id, {p}_ready, {p}_control_reset, {p}_control, "{m.id}", {saved}, {callbacks}, '
-               f'{unique}, {aux:#x}u, {page}, {{{defaults}}}, {shared_lfo}, {input_notes}}}')
+               f'{unique}, {aux:#x}u, {page}, {{{defaults}}}, {shared_lfo}, {input_notes}{storage}}}')
 
 
 def generate_track_controls(directory, machines):

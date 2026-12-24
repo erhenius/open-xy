@@ -762,6 +762,12 @@ u32 sdk_aux_key(u32 controller, const u32* event) {
     const ControlMachine* m = holder(track);
     if (!m || !event) return 0;
     const u32 key = event[0];
+#ifdef OPXY_PERFORMANCE_SOURCES
+    const u32 assignment = sdk_performance_key(track, key);
+    if (assignment == 2) return 0;
+    if (assignment == 1 && (key == 7 || key == 8))
+        stock<void(u32, u32)>(0x8c08f74c)(controller, 0);
+#endif
     if (key >= 6 && key <= 9) {
         if (key == 9 && m->shared_lfo) return 0;
         if (key == 6) stock<void(u32, u32)>(0x8c08f74c)(controller, 0);
@@ -780,6 +786,10 @@ u32 sdk_aux_key(u32 controller, const u32* event) {
 u32 sdk_aux_machine_turn(u32, u32 encoder, u32 event) {
     const u32 track = byte(kSelectedTrack);
     if (!owns_page(track)) return 0;
+#ifdef OPXY_PERFORMANCE_SOURCES
+    if (encoder < 8 && sdk_performance_turn(track, encoder % 4, reinterpret_cast<const i32*>(event)))
+        return 1;
+#endif
     if (encoder < 8) sdk_effect_turn(kProject, track, encoder % 4, event);
     return 1;
 }

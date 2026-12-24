@@ -27,6 +27,15 @@ extern "C" opxy::u32 sdk_project_clear(opxy::u32, opxy::u32, opxy::u32) __asm__(
 /// @return Stock clear result, preserved across extension cleanup.
 extern "C" opxy::u32 sdk_project_clear_random(opxy::u32, opxy::u32, opxy::u32) __asm__("sdk_project_clear_random");
 
+#ifdef OPXY_PRESET_STORAGE
+namespace opxy::detail {
+extern u32 controllerDestination;
+extern void (*finishProjectRead)(const platform::ControlMachine&);
+extern const platform::ControlMachine* deliveredController;
+extern u32 deliveredGeneration;
+}
+#endif
+
 namespace {
 /// Local name for `__UINT32_TYPE__` in saved controller words in the companion.
 using opxy::u32;
@@ -295,8 +304,39 @@ const u32 kKeyOrder[] = {0, 1, 10, 11, 12, 13, 14, 15, 2, 3, 4, 5, 6, 7, 8, 9};
 
 /// @brief Load kept during saved controller words in the companion.
 /// @param path Storage path valid for this operation.
+// Only anonymous counts and a stage code are visible to the test page.
+u32 readStage;
+#ifdef OPXY_PRESET_STORAGE
+// The companion text stays in the SDK's own buffer until the next read.
+// Never retain a pointer into the shared decode buffer or the user's file.
+struct DeferredRead {
+    u32 mask, length, begin, end, generation;
+} deferredRead;
+
+void finishRead(const opxy::platform::ControlMachine& m) {
+    const u32 i = static_cast<u32>(&m - sdk_control_machines);
+    if (i >= 32 || !(deferredRead.mask & (1u << i))) return;
+    deferredRead.mask &= ~(1u << i);
+    if (!deferredRead.mask) opxy::detail::finishProjectRead = nullptr;
+    const u32 advances = opxy::platform::word(0x840a0538) - deferredRead.generation;
+    const u32 target = opxy::detail::controllerDestination;
+    const bool current = !advances || (advances == 1 && target && target == opxy::platform::word(0x840a0524));
+    u32 a, b, count = 0;
+    const Reader r = {deferredRead.length};
+    if (current && r.length && r.member(deferredRead.begin, deferredRead.end, m.name, a, b))
+        count = r.base64(a, b, m.saved_bytes);
+    readStage = !current ? 10 : count ? 9 : 7;
+    if (count) {
+        opxy::detail::deliveredController = &m;
+        opxy::detail::deliveredGeneration = deferredRead.generation;
+    }
+    opxy::platform::control_loaded(m);
+    m.load(kept, count);
+}
+#endif
 void load_kept(const char* path) {
     sdk_control_forget();
+    readStage = 1;
     bool keeping = false;
     for (u32 i = 0; i < sdk_control_machine_count; ++i)
         keeping = keeping || sdk_control_machines[i].load || sdk_control_machines[i].aux;
@@ -304,8 +344,17 @@ void load_kept(const char* path) {
     u32 bytes, crc, length = 0, at = 0, to = 0;
     bool found = false;
     if (kept_files::companion_path(path) && kept_files::measure(path, bytes, crc)) {
+        readStage = 2;
         if (kept_files::File* file = kept_files::file_open(kept_files::companion, "rb")) {
-            length = kept_files::file_read(project_text, 1, kReadBytes + 1, file);
+            // Use the same bounded transfer size as the project CRC reader.
+            do {
+                const u32 left = kReadBytes + 1 - length;
+                const u32 ask = left < 4096 ? left : 4096;
+                const u32 n = kept_files::file_read(project_text + length, 1, ask, file);
+                length += n;
+                if (n != ask) break;
+            } while (length <= kReadBytes);
+            readStage = length && length <= kReadBytes ? 4 : 3;
             kept_files::file_close(file);
         }
         const Reader r = {length <= kReadBytes ? length : 0};
@@ -314,11 +363,40 @@ void load_kept(const char* path) {
     const Reader r = {found ? length : 0};
     u32 machines_at, machines_to, aux_at, aux_to;
     const bool machines = found && r.member(at, to, "machines", machines_at, machines_to);
+    if (found) readStage = 5;
+#ifdef OPXY_PRESET_STORAGE
+    deferredRead = {};
+#endif
     for (u32 i = 0; i < sdk_control_machine_count; ++i) {
         const opxy::platform::ControlMachine& m = sdk_control_machines[i];
-        if (!m.load || m.ready() != 1) continue;
+        if (!m.load) continue;
+        if (m.ready() != 1) {
+#ifdef OPXY_PRESET_STORAGE
+            if (m.preset_prefix && m.unique && m.aux && i < 32) {
+                deferredRead.mask |= 1u << i;
+                if (machines) {
+                    deferredRead.length = r.length;
+                    deferredRead.begin = machines_at;
+                    deferredRead.end = machines_to;
+                }
+                deferredRead.generation = opxy::platform::word(0x840a0538);
+                opxy::detail::finishProjectRead = finishRead;
+                readStage = 8;
+            }
+#endif
+            continue;
+        }
         u32 a, b, count = 0;
-        if (machines && r.member(machines_at, machines_to, m.name, a, b)) count = r.base64(a, b, m.saved_bytes);
+        if (machines && r.member(machines_at, machines_to, m.name, a, b)) {
+            count = r.base64(a, b, m.saved_bytes);
+            readStage = count ? 6 : 7;
+#ifdef OPXY_PRESET_STORAGE
+            if (count && m.preset_prefix && m.unique && m.aux) {
+                opxy::detail::deliveredController = &m;
+                opxy::detail::deliveredGeneration = opxy::platform::word(0x840a0538);
+            }
+#endif
+        }
         opxy::platform::control_loaded(m);
         m.load(kept, count);
     }
@@ -344,6 +422,7 @@ void load_kept(const char* path) {
 /// @brief After a new project: every machine that keeps data gets nothing back, and every aux track has its
 ///     stock role.
 void forget_kept() {
+    readStage = 11;
     sdk_control_forget();
     for (u32 i = 0; i < sdk_control_machine_count; ++i) {
         const opxy::platform::ControlMachine& m = sdk_control_machines[i];
@@ -420,6 +499,7 @@ extern "C" u32 sdk_control_kept_write(void* file) {
 ///     pending.
 /// @param path Storage path valid for this operation.
 void sdk_control_kept_load(const char* path) { load_kept(path); }
+extern "C" opxy::u32 liminal_read_status() { return readStage; }
 
 /// @brief Clear retained machine assignments before initializing a new project.
 /// @param a Left operand.

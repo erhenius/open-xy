@@ -70,8 +70,17 @@
 // Own turns: the turn hooks (SynthControls.cpp) offer each detent of a
 // track's encoders to sdk_control_turn before stock's editor sees it.
 #include "TrackControl.hpp"
+#ifdef OPXY_INSTRUMENT_SCREEN
+#include "InstrumentOffer.hpp"
+#ifdef OPXY_INSTRUMENT_INPUT
+#include "InstrumentPanel.hpp"
+#endif
+#endif
 #include "Stock.hpp"
 #include "SynthControls.hpp"
+#ifdef OPXY_GUARDED_EDITS
+#include "SynthShift.hpp"
+#endif
 #include "Benchmark.hpp"
 
 namespace {
@@ -301,6 +310,15 @@ u32 opxy::platform::control_engine(u32 track) {
 }
 
 namespace {
+/// The caller already resolved this slot to an AUX machine. Registered AUX
+/// engines cannot match instrument tracks. Still reject any other AUX copy.
+/// Do not cache this result across callbacks, guards or commit boundaries.
+bool anotherAux(u32 host, u32 engine) {
+    for (u32 t = control::tracks; t < control::all_tracks; ++t)
+        if (t != host && control_engine(t) == engine) return true;
+    return false;
+}
+
 /// @brief Identity that must still match before reusing this record.
 /// @param track Zero-based stock track index.
 /// @return Borrowed pointer, null if no matching record is available.
@@ -310,12 +328,171 @@ const ControlMachine* owner(u32 track) {
     for (u32 i = 0; i < sdk_control_machine_count; ++i) {
         const ControlMachine& m = sdk_control_machines[i];
         if (m.engine() == engine) {
-            if (m.ready() != 1 || (m.unique && sdk_control_copies(track) > 1)) return nullptr;
+            if (m.ready() != 1) return nullptr;
+            if (m.unique) {
+                const bool duplicate = m.aux && track >= control::tracks ?
+                    anotherAux(track, engine) : sdk_control_copies(track) > 1;
+                if (duplicate) return nullptr;
+            }
             return &m;
         }
     }
     return nullptr;
 }
+#ifdef OPXY_INSTRUMENT_SCREEN
+/// One active provider for all eight instruments. The lowest eligible AUX slot wins.
+struct ScreenProvider {
+    const ControlMachine* machine; ///< Registered machine, null when withdrawn.
+    u32 host; ///< Zero-based AUX index.
+    opxy::track_control::InstrumentScreen hooks; ///< GUI callbacks retained until the next tick.
+};
+/// Provider visible to the compositor between ticks.
+ScreenProvider activeScreen{};
+/// Scratch registration. Only the current control callback can submit an offer.
+opxy::track_control::InstrumentScreen* collectingScreen;
+
+/// @brief Receive the opted-in controller's callback pair during control().
+/// @param screen Callbacks copied before the caller returns.
+extern "C" void sdk_control_offer_screen(const opxy::track_control::InstrumentScreen& screen) {
+    if (collectingScreen) *collectingScreen = screen;
+}
+
+/// @brief Change providers and release the old selection before the next draw.
+/// @param next Winner of the last tick, or an empty provider on withdrawal.
+void bindScreen(const ScreenProvider& next);
+
+#ifdef OPXY_INSTRUMENT_INPUT
+/// One queue for the compositor winner, independent of ordinary AUX turns.
+InstrumentPanel panel{};
+constexpr u32 trackTapLimit = 150000u * kCyclesPerMicrosecond;
+
+/// @return Whether the machine that earned the display is still available.
+bool currentProvider() {
+    return activeScreen.machine && activeScreen.hooks.input.claim && !word(kProjectLoading) &&
+           word(0x840a0524) && owner(activeScreen.host) == activeScreen.machine && !muted(activeScreen.host);
+}
+
+/// @param code Physical key code.
+/// @param pressed True for a press or repeat.
+/// @param pairedOnly True before chord dispatch, false on the normal forward path.
+/// @return Whether to consume this key.
+bool panelKey(u32 code, bool pressed, bool pairedOnly) {
+    // A modifier can go down and up entirely inside an encoder press.
+    // Let the panel disarm a pending click without claiming the modifier.
+    const auto& input = activeScreen.hooks.input;
+    const bool timeEdge = !pairedOnly && code >= 14 && code <= 21 && input.activeTrackTap;
+    return panel.key(code, pressed, pairedOnly, code >= 6 && code <= 21 && currentProvider(),
+                     input, timeEdge ? opxy::benchmark::cycles() : 0u, trackTapLimit);
+}
+
+/// @param track Zero-based instrument.
+/// @param index Stock track word or physical position.
+/// @param values Native motion and detents.
+/// @param physical True on the sample-page path.
+/// @return Whether the controller claimed this movement.
+bool panelTurn(u32 track, u32 index, const i32* values, bool physical) {
+    return panel.turn(track, index, values, physical, currentProvider());
+}
+
+/// Physical sampler turns can arrive before ordinary synth word mapping.
+/// Return the original page decision for every gesture the HUD leaves alone.
+template<class F>
+u32 instrumentSampleTurn(u32 encoder, const i32* values, F original) {
+    if (values && sdk_instrument_input.turn &&
+        sdk_instrument_input.turn(selected_track(), encoder, values, true)) return 1;
+    return original();
+}
+
+/// @param track Candidate instrument, empty off the instrument pages.
+/// @param shown True only if the compositor accepted the registered page.
+void decidePanel(opxy::core::Optional<opxy::hardware::InstrumentTrack> track, bool shown) {
+    panel.select(shown ? activeScreen.hooks.input : opxy::track_control::InstrumentInput{});
+    activeScreen.hooks.selected(track, shown);
+}
+#endif
+
+/// @brief Revalidate the AUX assignment at frame time, even between GUI ticks.
+/// @param selected Source page, or zero when outside the compositor table.
+/// @param offer Frame-local response. A zero page leaves the stock traversal intact.
+void offerScreen(u32 selected, InstrumentOffer& offer) {
+    if (word(kProjectLoading) || !word(0x840a0524) ||
+        owner(activeScreen.host) != activeScreen.machine || muted(activeScreen.host)) {
+        bindScreen({});
+        return;
+    }
+    const u32 track = selected_track();
+    offer.selected = activeScreen.hooks.selected;
+#ifdef OPXY_INSTRUMENT_INPUT
+    const auto& inputHooks = activeScreen.hooks.input;
+    if (inputHooks.claim) offer.selected = decidePanel;
+    // Instrument also clears a latch from M4, which cannot itself present a HUD.
+    if (inputHooks.claim && inputHooks.dismiss && stock<u32(u32)>(0x8d5b7d7c)(2)) inputHooks.dismiss();
+#endif
+    if (track >= control::tracks) return;
+    offer.track = opxy::hardware::InstrumentTrack::fromNumber(track + 1);
+    if (!selected || selected == activeScreen.machine->page_id()) return;
+    const auto* top = stock<const u32*()>(0x8c0944b0)();
+    if (!top) return;
+#ifdef OPXY_INSTRUMENT_INPUT
+    // Only the identified held-track menu can stand in for the instrument controller.
+    const bool menu = selected == kTrackMenuPage && inputHooks.claim;
+    if (!*top || *top == kPlayerController || *top == kAuxControllerVtable) return;
+    if (*top != kInstrumentController && !menu) return;
+    if (menu) panel.menuController(*top);
+#else
+    if (*top != kInstrumentController) return;
+#endif
+    const u32 module = word(kInstrumentPage);
+    if (module > 2) return;
+    const auto key = stock<u32(u32)>(0x8d5b7d7c);
+    const u32 firstTrackKey = 14;
+    const u32 instrumentKey = 2;
+    u32 held = 0;
+    for (u32 t = 0; t < control::tracks; ++t)
+        if (key(firstTrackKey + t)) held |= 1u << t;
+    const opxy::track_control::InstrumentFrame frame{
+        offer.track.value(), static_cast<opxy::hardware::Module>(module + 1), selected, held,
+        shift_held(), key(static_cast<u32>(opxy::hardware::Key::Metronome)) != 0, key(instrumentKey) != 0};
+#ifdef OPXY_INSTRUMENT_INPUT
+    if (inputHooks.claim && (!panel.eligible(frame) || (menu && !held))) return;
+#endif
+    if (!activeScreen.hooks.request(frame)) return;
+#ifdef OPXY_INSTRUMENT_INPUT
+    if (inputHooks.claim && held && inputHooks.hideTrackMenu) offer.hideTrackMenu = inputHooks.hideTrackMenu();
+    if (menu && !offer.hideTrackMenu) return;
+#endif
+    offer.page = activeScreen.machine->page_id();
+}
+
+void bindScreen(const ScreenProvider& next) {
+#ifdef OPXY_INSTRUMENT_INPUT
+    const auto& previous = activeScreen.hooks.input;
+    const auto& incoming = next.hooks.input;
+#endif
+    if (activeScreen.machine == next.machine && activeScreen.host == next.host &&
+#ifdef OPXY_INSTRUMENT_INPUT
+#ifdef OPXY_INSTRUMENT_MAPPING
+        previous.layout == incoming.layout && previous.bankButton.hasValue() == incoming.bankButton.hasValue() &&
+        (!previous.bankButton || previous.bankButton.value() == incoming.bankButton.value()) &&
+#endif
+        previous.claim == incoming.claim && previous.receive == incoming.receive &&
+        previous.cancel == incoming.cancel && previous.hideTrackMenu == incoming.hideTrackMenu &&
+        previous.dismiss == incoming.dismiss && previous.activeTrackTap == incoming.activeTrackTap &&
+        previous.tapStage == incoming.tapStage &&
+#endif
+        activeScreen.hooks.request == next.hooks.request && activeScreen.hooks.selected == next.hooks.selected) return;
+#ifdef OPXY_INSTRUMENT_INPUT
+    if (activeScreen.machine) panel.withdraw();
+    if (previous.activeTrackTap && previous.dismiss &&
+        (activeScreen.machine != next.machine || activeScreen.host != next.host ||
+         previous.activeTrackTap != incoming.activeTrackTap)) previous.dismiss();
+#endif
+    if (activeScreen.hooks.selected) activeScreen.hooks.selected({}, false);
+    activeScreen = next;
+    sdk_instrument_screen = next.machine ? offerScreen : nullptr;
+}
+#endif
+
 /// @brief Drop pending input after delivery or a change of owner.
 void clear_input_notes() {
     pending_note_count = pending_note_overflow = 0;
@@ -349,12 +526,25 @@ Applied* find(u32 track, u32 index) {
     return nullptr;
 }
 
+#ifdef OPXY_GUARDED_EDITS
+} // namespace
+#include "GuardedEdits.inc"
+namespace {
+using opxy::detail::guards;
+#endif
+
 /// @brief Applies the stored writes of the machine on host: in range, not on its own track, in order.
 /// @param host Host operations supplied to the callback.
 void store(u32 host) {
     for (u32 i = 0; i < overlay.stored_count; ++i) {
+#ifdef OPXY_GUARDED_EDITS
+        if (guards.finish(i)) continue;
+#endif
         const control::Entry& e = overlay.stored[i];
         if (e.track >= control::tracks || e.index >= control::track_parameters || e.track == host) continue;
+#ifdef OPXY_GUARDED_EDITS
+        guards.edited(e.track, e.index);
+#endif
         const i32 value = e.value < 0 ? 0 : e.value;
         *at<i32>(stock<u32(u32)>(0x8d587708)(e.track) + 0x3864 + e.index * 4) = value;
         if (lock_holds(e.track, e.index)) continue;
@@ -479,6 +669,14 @@ void route_input(u32 host, u32 route) {
 
 }
 
+#if defined(OPXY_INSTRUMENT_INPUT) && defined(OPXY_INSTRUMENT_SCREEN)
+extern "C" u32 sdk_instrument_sample_turn(u32, u32, const i32*) __asm__("sdk_instrument_sample_turn");
+extern "C" u32 sdk_instrument_sample_turn(u32, u32 encoder, const i32* values) {
+    // Same page decision as DrumControlsStock.cpp. No sample or pad edits here.
+    return instrumentSampleTurn(encoder, values, [] { return stock<u32()>(0x8d5b7c28)(); });
+}
+#endif
+
 /// @brief Offer physical movement to an interested controller before stock editing.
 /// @param track Zero-based stock track index.
 /// @param slot Slot within the owning table.
@@ -518,6 +716,10 @@ extern "C" bool sdk_control_turn_offer(u32 track, u32 slot, const i32* event) {
 /// @param index Zero-based position in the selected table.
 /// @return Published display word for the selected controller.
 extern "C" i32 sdk_control_display(u32 index) {
+#ifdef OPXY_INSTRUMENT_SCREEN
+    if (sdk_drawing_instrument && activeScreen.machine)
+        return index < control::display_words ? shown_words[activeScreen.host][index] : 0;
+#endif
     const u32 track = selected_track();
     return track < control::all_tracks && index < control::display_words ? shown_words[track][index] : 0;
 }
@@ -529,8 +731,21 @@ extern "C" u32 sdk_control_copies(u32 track) {
     if (track >= control::all_tracks) return 0;
     const u32 engine = control_engine(track);
     if (!engine) return 0;
+    // control_engine() maps every registered AUX engine to zero on T1-T8.
+    // These eight lookups cannot add a copy of that engine. Check every
+    // AUX slot again, including the host, on each ownership check. No cache.
+    u32 first = 0;
+    if (track >= control::tracks) {
+        for (u32 i = 0; i < sdk_control_machine_count; ++i) {
+            const ControlMachine& m = sdk_control_machines[i];
+            if (m.aux && m.engine() == engine) {
+                first = control::tracks;
+                break;
+            }
+        }
+    }
     u32 count = 0;
-    for (u32 t = 0; t < control::all_tracks; ++t) count += control_engine(t) == engine;
+    for (u32 t = first; t < control::all_tracks; ++t) count += control_engine(t) == engine;
     return count;
 }
 
@@ -577,6 +792,13 @@ extern "C" i32 sdk_lfo_held_amount(u32 track, u32 index, i32 stock_amount) {
     return static_cast<i32>(held << 16);
 }
 
+#ifdef OPXY_PERFORMANCE_SOURCES
+#include "PerformanceSources.inc"
+#endif
+#ifdef OPXY_PRESET_STORAGE
+#include "PresetStorage.inc"
+#endif
+
 // A machine that keeps data with projects is reset here, before control_load, and
 // on arrival only when no load has reset it since startup: its state is the
 // project's, through every pattern change. By table index (at most 31, the chooser's).
@@ -616,6 +838,9 @@ extern "C" void sdk_param_step_set(u32 project, u32 track, u32 index, i32 value)
 /// @param index Zero-based position in the selected table.
 /// @param value Source value in the caller's representation.
 extern "C" void sdk_param_edit_set(u32 project, u32 track, u32 index, i32 value) {
+#ifdef OPXY_GUARDED_EDITS
+    guards.edited(track, index);
+#endif
     turned_track = track;
     turned_index = index;
     turned_tick = gui_ticks;
@@ -626,6 +851,21 @@ extern "C" void sdk_param_edit_set(u32 project, u32 track, u32 index, i32 value)
 // must not dereference stock's project while deserialization is in progress.
 /// @brief Called by project load/new-project handling before another GUI tick.
 extern "C" void sdk_control_forget() {
+#ifdef OPXY_PERFORMANCE_SOURCES
+    opxy::detail::performance.forget();
+#endif
+#ifdef OPXY_PRESET_STORAGE
+    opxy::detail::storage.forget();
+#endif
+#ifdef OPXY_GUARDED_EDITS
+    guards.forget();
+#endif
+#ifdef OPXY_INSTRUMENT_INPUT
+    panel.withdraw();
+#endif
+#ifdef OPXY_INSTRUMENT_SCREEN
+    bindScreen({});
+#endif
     clear_input_notes();
     sdk_synth_queue_page_key(kNoTrack, 0);
     applied_count = wanted_count = 0;
@@ -655,10 +895,31 @@ extern "C" void sdk_gui_tick() {
     // The turn hooks (SynthControls.cpp) reach this service through a pointer,
     // set here so it is set only where the service is linked.
     sdk_control_turn = sdk_control_turn_offer;
+#ifdef OPXY_INSTRUMENT_INPUT
+    sdk_instrument_input = {panelKey, panelTurn};
+#endif
     // The aux service still keeps a held track's mark while a project loads.
     if (sdk_aux.tick) sdk_aux.tick();
-    if (word(kProjectLoading)) { clear_input_notes(); return; }
+    if (word(kProjectLoading)) {
+#ifdef OPXY_PERFORMANCE_SOURCES
+        opxy::detail::performance.forget();
+#endif
+#ifdef OPXY_PRESET_STORAGE
+        opxy::detail::storage.pause();
+#endif
+#ifdef OPXY_GUARDED_EDITS
+        guards.forget();
+#endif
+#ifdef OPXY_INSTRUMENT_SCREEN
+        bindScreen({});
+#endif
+        clear_input_notes();
+        return;
+    }
 
+#ifdef OPXY_GUARDED_EDITS
+    guards.tick();
+#endif
     // A value that differs from the one written is stock's: an edit, a lock or a step.
     // A track now on another pattern drops its overlays; one stock left playing
     // (a song's scene change between patterns of one engine) gives way to the
@@ -703,10 +964,22 @@ extern "C" void sdk_gui_tick() {
     was_playing = playing;
     wanted_count = 0;
     bool loaded = false;
+#ifdef OPXY_INSTRUMENT_SCREEN
+    ScreenProvider nextScreen{};
+#endif
     for (u32 t = 0; t < control::all_tracks; ++t) {
         const ControlMachine* m = owner(t);
         const u32 copy = m && !m->unique ? t : 0;
         if (m != hosts[t]) {
+#ifdef OPXY_PRESET_STORAGE
+            opxy::detail::storage.withdraw(t);
+#endif
+#ifdef OPXY_GUARDED_EDITS
+            guards.withdraw(t);
+#endif
+#ifdef OPXY_PERFORMANCE_SOURCES
+            if (t == kHeldTrack) opxy::detail::performance.forget();
+#endif
             release_host(t);
             if (turn_track == t) turn_count = 0;
             hosts[t] = m;
@@ -758,7 +1031,35 @@ extern "C" void sdk_gui_tick() {
         overlay.input_route = 0;
         for (u32 i = 0; i < control::display_words; ++i) overlay.display[i] = 0;
         input.read_stored = read_stored;
+#ifdef OPXY_INSTRUMENT_SCREEN
+        opxy::track_control::InstrumentScreen registration{};
+        collectingScreen = &registration;
+#endif
+#ifdef OPXY_GUARDED_EDITS
+        guards.begin(t);
+#endif
+#ifdef OPXY_PERFORMANCE_SOURCES
+        opxy::detail::performance.begin();
+#endif
+#ifdef OPXY_PRESET_STORAGE
+        opxy::detail::storage.begin(t, *m);
+#endif
         m->control(copy, &input, &overlay);
+#ifdef OPXY_PRESET_STORAGE
+        opxy::detail::storage.token = 0;
+#endif
+#ifdef OPXY_PERFORMANCE_SOURCES
+        opxy::detail::performance.finish();
+#endif
+#ifdef OPXY_GUARDED_EDITS
+        guards.collecting = false;
+#endif
+#ifdef OPXY_INSTRUMENT_SCREEN
+        collectingScreen = nullptr;
+        if (!nextScreen.machine && m->unique && (m->aux & (1u << t)) && m->page &&
+            !input.muted && registration.request && registration.selected)
+            nextScreen = {m, t, registration};
+#endif
         input.read_stored = nullptr;
         owning[t] = overlay.own_turns != 0;
         if (input.muted) {
@@ -777,6 +1078,15 @@ extern "C" void sdk_gui_tick() {
     }
     clear_input_notes();
 
+#ifdef OPXY_INSTRUMENT_SCREEN
+    bindScreen(nextScreen);
+#ifdef OPXY_INSTRUMENT_INPUT
+    // Resolve every AUX registration first. No pending turn may cross a handoff.
+    panel.checkTap(now, trackTapLimit);
+    panel.finishReturn(now, trackTapLimit, activeScreen.hooks.input);
+    panel.deliver(currentProvider());
+#endif
+#endif
     // A lock plays as written: no overlay over a parameter it holds.
     u32 kept_wanted = 0;
     for (u32 i = 0; i < wanted_count; ++i)
