@@ -11,7 +11,7 @@ from tooling import native
 from tooling.native.link import run_linker
 
 FM, MACRO, BIG, SMALL = (SimpleNamespace(id=i) for i in ('fm2op', 'macroosc', 'big', 'small'))
-PAGE, MASTER = (SimpleNamespace(id=i) for i in ('page', 'master'))
+PAGE, MASTER = (SimpleNamespace(id=i, sample_studio=False, capabilities=()) for i in ('page', 'master'))
 
 
 class LinkerArguments(unittest.TestCase):
@@ -87,6 +87,15 @@ class LinkedMachines(unittest.TestCase):
                                      (['fm2op', 'macroosc', 'extension:master'], 'fit'),
                                      (['fm2op', 'macroosc', 'extension:page', 'extension:master'], 'module')])
 
+    def test_buffered_units_keep_their_loader_in_each_fit_link(self):
+        cpu = SimpleNamespace(id='cpu', sample_studio=False, capabilities=('l2_loader', 'l2_wide', 'l2_data'))
+        result, calls = linked([FM, MACRO, BIG], lambda ids: len(ids) > 4, [PAGE, cpu])
+        self.assertEqual(list(result), [FM, MACRO])
+        self.assertEqual(calls[1:], [(['big', 'extension:cpu'], 'fit'),
+                                     (['fm2op', 'macroosc', 'extension:page', 'extension:cpu'], 'fit'),
+                                     (['fm2op', 'macroosc', 'extension:cpu'], 'fit'),
+                                     (['fm2op', 'macroosc', 'extension:page', 'extension:cpu'], 'module')])
+
     def test_an_extension_too_big_beside_the_official_ones_fails_by_name(self):
         with self.assertRaisesRegex(ValueError, 'The page extension does not fit beside the official machines'):
             linked([FM, MACRO, SMALL], lambda ids: 'extension:page' in ids, [PAGE])
@@ -104,12 +113,10 @@ class AbsentExtensions(unittest.TestCase):
     def test_an_unchosen_extensions_accessors_resolve_to_kit_absent_as_in_the_builder(self):
         page = SimpleNamespace(id='page', master_processor=None, motion=False)
         master = SimpleNamespace(id='master', master_processor={'artwork': 'a.svg'}, motion=False)
-        self.assertEqual(native.absent_extension_symbols(page), {'sdk_extension_page_hooks': 'kit_absent'})
-        self.assertEqual(native.absent_extension_symbols(master), dict.fromkeys(
-            ('sdk_extension_master_hooks', 'sdk_extension_master_processor', 'sdk_extension_master_panel'), 'kit_absent'))
+        self.assertEqual(native.absent_extension_symbols(page), {'sdk_extension_page_entry': 'kit_absent'})
+        self.assertEqual(native.absent_extension_symbols(master), {'sdk_extension_master_entry': 'kit_absent'})
         page.motion = True
-        self.assertEqual(native.absent_extension_symbols(page), dict.fromkeys(
-            ('sdk_extension_page_hooks', 'sdk_extension_page_motion'), 'kit_absent'))
+        self.assertEqual(native.absent_extension_symbols(page), {'sdk_extension_page_entry': 'kit_absent'})
 
     def test_a_subset_keeps_every_extension_unless_told_which(self):
         collection = native.Collection([FM, BIG], [PAGE, MASTER])

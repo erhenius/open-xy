@@ -14,6 +14,8 @@
 #include "Barrier.hpp"
 
 extern "C" {
+/// Check for releases of plain encoder clicks on the active drum page.
+void sdk_sample_pad_clicks() __asm__("sdk_sample_pad_clicks");
 /// @brief Resolve the stock base for the selected sample engine.
 /// @param engine Firmware engine assigned by this layout.
 /// @return Stock Drumline alias or the original engine for other pages.
@@ -27,6 +29,12 @@ opxy::u32 sdk_sample_pad_copy(opxy::u32, opxy::u32) __asm__("sdk_sample_pad_copy
 /// @brief Restore compatible parameter settings on the destination key.
 /// @return Status returned by the clipboard operation.
 opxy::u32 sdk_sample_pad_paste(opxy::u32, opxy::u32) __asm__("sdk_sample_pad_paste");
+/// @brief Offer a paste to the tape's lift (tape/TapeHost.cpp); kit_absent, 0, in a build without a tape.
+/// @return Nonzero when the lift is being pasted.
+opxy::u32 sdk_tape_lift_paste(opxy::u32, opxy::u32) __asm__("sdk_tape_lift_paste");
+/// @brief Tell the tape's lift a pad was copied after it.
+/// @return 0.
+opxy::u32 sdk_tape_lift_copied() __asm__("sdk_tape_lift_copied");
 /// @brief Offer an encoder gesture to the active multisampler page.
 /// @return Nonzero if the machine consumed this edit.
 opxy::u32 sdk_sample_multi_control(opxy::u32, opxy::u32, const opxy::u32*, opxy::u32) __asm__("sdk_sample_multi_control");
@@ -122,6 +130,10 @@ const SynthControls* own_controls(u32 id) {
         if (sdk_synth_controls[i].engine() == id && !sdk_synth_controls[i].effect) return &sdk_synth_controls[i];
     return nullptr;
 }
+/// @brief Whether an engine draws its own screen (own_controls), loaded or not.
+/// @param id Identifier used to resolve the registered entry.
+/// @return Whether its words are its controls, as a synth's.
+bool owns_controls(u32 id) { return own_controls(id) || (id < 256 && sdk_drum_possible[id] & kSampleOwn); }
 /// Engine that supplied the copied pad.
 u32 clipboard_engine = kNoEngine;
 // These are separate role-local objects. The stock note packet transports the
@@ -496,6 +508,7 @@ u32 sdk_sample_pad_key_engine(u32 track) {
 u32 sdk_sample_pad_copy(u32 track, u32 key) {
     const u32 result = stock<u32(u32, u32)>(OPXY_STOCK(8d581f34))(track, key);
     clipboard_engine = result ? track_engine(track) : kNoEngine;
+    sdk_tape_lift_copied();
     return result;
 }
 /// @brief Restore compatible parameter settings on the destination key.
@@ -503,6 +516,7 @@ u32 sdk_sample_pad_copy(u32 track, u32 key) {
 /// @param key Key associated with the event.
 /// @return Status returned by the clipboard operation.
 u32 sdk_sample_pad_paste(u32 track, u32 key) {
+    if (sdk_tape_lift_paste(track, key)) return 1;   // a tape lift newer than the pad copied
     u32 (*const paste)(u32, u32) = stock<u32(u32, u32)>(OPXY_STOCK(8d581f90));
     if (track >= kTracks || word(OPXY_STOCK(8409fa2c)) != 4) return paste(track, key);
     u32* const clipboard = at<u32>(OPXY_STOCK(8409fb1c));
@@ -537,7 +551,7 @@ u32 sdk_sample_key(u32 track, u32 key) {
     if (track >= kTracks) return kNotOwned;
     const u32 engine = track_engine(track);
     if (sample_page(engine) == 2) return 0;
-    if (sample_page(engine) != 7 && !sdk_drum_machine(engine)) return kNotOwned;
+    if (sample_page(engine) != 7 && !sdk_drum_kit_engine(engine)) return kNotOwned;
     const i32 octave = stock<i32(u32)>(OPXY_STOCK(8d58f65c))(track);
     sdk_publish_octave(track, octave);
     return stock<u32(u32, i32)>(OPXY_STOCK(8d5b8688))(key, octave) + 53;
@@ -551,14 +565,42 @@ u32 sdk_sample_key(u32 track, u32 key) {
 /// @param id Identifier used to resolve the registered entry.
 /// @return Stock pitch handling mode for the selected sample engine.
 u32 sdk_sample_live_pitch_kind(u32 id) {
-    if (sdk_drum_machine(id)) return 0;
+    if (sdk_drum_kit_engine(id)) return 0;
     if (drum_controls(id)) return 1;
     return stock<u32(u32)>(OPXY_STOCK(8d5b79f0))(id);
 }
 
+/// @brief Check which encoder presses the sample machine receives.
+/// @param id Engine number on the current track.
+/// @param knob Zero-based encoder index.
+/// @param shifted True while Shift is held.
+/// @return True if the machine receives the press on the current row.
+static bool owns_pad_press(u32 id, u32 knob, bool shifted) {
+    const SampleMachine* machine = sdk_sample_machine(id);
+    if (!machine || !machine->control || knob >= 4) return false;
+    const bool outer = knob == 0 || knob == 3;
+    return shifted ? !outer || machine->extra_shift_presses : outer;
+}
+
+namespace {
+/// State for plain single-pad clicks. Never retain a pointer into the project.
+struct PadClicks {
+    u32 project; ///< Active stock project buffer.
+    u32 track; ///< Selected track.
+    u32 engine; ///< Active sample machine.
+    u32 key; ///< Pad under edit.
+    u32 down; ///< Held switches at the previous frame.
+    u32 cancelled; ///< Clicks suppressed by other gestures.
+    bool active; ///< A first frame establishes the initial held state.
+};
+/// Single GUI owner.
+PadClicks clicks;
+/// Instrument controller vtable used by SynthControls.cpp.
+OPXY_STOCK_AT(kPadController, 8400dff8);
+}
 // 8c0b2730 (through the stub in drum_page.s): an encoder press. button
 // is the index minus six (4..7). With drum controls, main first/fourth and
-// Shift second/third go to the machine. Presses on a page whose pad records
+// Shift second/third go to the machine. Extra Shift presses are opt-in. Presses on a page whose pad records
 // hold machine settings never enter stock's mode cycle.
 /// @brief 8c0b2730 (through the stub in drum_page.s): an encoder press.
 /// @param track Zero-based stock track index.
@@ -572,16 +614,59 @@ u32 sdk_sample_press_engine_owned(u32 track, u32 button) {
     // other press takes the path below, as before SDK 1.10.
     if (button >= 4 && button < 8 && shift_held() && sdk_drum_shift_press(track, button - 4)) return id;
     // An own screen's press switches its controls' page (SynthControls.cpp), never stock's mode.
-    if (own_controls(id)) return id;
+    if (owns_controls(id)) return id;
     if (!pad_settings(id)) return sdk_sample_alias(id);
     const bool shifted = shift_held();
-    if (drum_controls(id) && (shifted ? button == 5 || button == 6 : button == 4 || button == 7)) {
+    const auto* machine = sdk_sample_machine(id);
+    if (machine && button >= 4 && button < 8 && (machine->release_mask & (1u << (button - 4)))) {
+        if (!shifted) return id;
+        // Shift can be released before the next held-switch sample.
+        clicks.cancelled |= 1u << (button - 4);
+    }
+    if (owns_pad_press(id, button - 4, shifted)) {
         const u32 key = stock<u32(u32)>(OPXY_STOCK(8d4d6c98))(track);
         if (void* region = pad_region(track, key)) {
             if (sdk_sample_edit(region, button + (shifted ? 8 : 4), 0, id)) publish(key);
         }
     }
     return id;
+}
+
+/// Check single-pad releases before painting a frame. A turn, Shift or navigation cancels the click.
+void sdk_sample_pad_clicks() {
+    const u32 track = byte(kSelectedTrack);
+    const u32 engine = track < kTracks ? track_engine(track) : kNoEngine;
+    const auto* m = sdk_sample_machine(engine);
+    if (!m || !m->release_mask || !m->control || word(0x080238bc) != 0 ||
+        !byte(0x08023c48) || word(OPXY_STOCK(840a0528))) {
+        clicks = PadClicks{};
+        return;
+    }
+    const auto* controller = stock<const u32*()>(OPXY_STOCK(8c0944b0))();
+    const u32 project = stock<u32()>(OPXY_STOCK(8d584210))();
+    if (!project || !controller || *controller != kPadController) {
+        clicks = PadClicks{};
+        return;
+    }
+    const u32 key = drum_edit_key(track);
+    u32 down = 0;
+    for (u32 i = 0; i < 4; ++i)
+        if ((m->release_mask & (1u << i)) && encoder_held(i)) down |= 1u << i;
+    if (!clicks.active || project != clicks.project || track != clicks.track || engine != clicks.engine || key != clicks.key) {
+        clicks = PadClicks{project, track, engine, key, down, down, true};
+        return;
+    }
+    if (shift_held()) clicks.cancelled |= clicks.down | down;
+    const u32 released = clicks.down & ~down & ~clicks.cancelled;
+    clicks.down = down;
+    clicks.cancelled &= down;
+    if (!released) return;
+    void* region = pad_region(track, key);
+    if (!region) return;
+    bool edited = false;
+    for (u32 i = 0; i < 4; ++i)
+        if ((released & (1u << i)) && sdk_sample_edit(region, 8 + i, 0, engine)) edited = true;
+    if (edited) publish(key);
 }
 
 // 8c0b1666: an encoder turn. Stock keeps trim, reverse and volume mutation
@@ -597,6 +682,8 @@ u32 sdk_sample_press_engine_owned(u32 track, u32 button) {
 u32 sdk_sample_region_control(u32 key, u32 control, const u32* event, u32 fine) {
     const u32 track = byte(kSelectedTrack);
     const u32 id = track < kTracks ? track_engine(track) : kNoEngine;
+    if (clicks.active && control < 8 && event && event[1] && encoder_held(control & 3))
+        clicks.cancelled |= 1u << (control & 3);
     if ((control == 5 || control == 6) && pad_settings(id) && !drum_controls(id)) return 0;
     if ((control <= 3 || control == 5 || control == 6) && drum_controls(id)) {
         // Middle encoders edit the outer markers through stock's normalizer.
@@ -749,7 +836,7 @@ u32 sdk_sample_page_shift() {
 /// @return Layout identifier for this selection.
 u32 sdk_sample_param_engine(u32 track) {
     const u32 id = track_engine(track);
-    return own_controls(id) ? 0 : id;
+    return owns_controls(id) ? 0 : id;
 }
 
 /// @brief 8d5214b0: whether the compositor paints page this frame, stock's answer (8d51fc78: the selected
@@ -773,7 +860,7 @@ u32 sdk_screen_visible(u32 page) {
 /// @param id Identifier used to resolve the registered entry.
 /// @return The encoded result `own_controls(id) ? 0 : stock<u32(u32)>(0x8d5b79c0)(id)`.
 u32 sdk_sample_neutral_engine(u32 id) {
-    return own_controls(id) ? 0 : stock<u32(u32)>(OPXY_STOCK(8d5b79c0))(id);
+    return owns_controls(id) ? 0 : stock<u32(u32)>(OPXY_STOCK(8d5b79c0))(id);
 }
 
 // 8c094710: stock's edit-multiple controller already iterates its selection
@@ -792,6 +879,8 @@ u32 sdk_sample_multi_control(u32 key, u32 control, const u32* event, u32 fine) {
         if (key < 53 || key >= 77 || !event) return 0;
         return sdk_sample_region_control(multi_note(track, key - 53), control, event, fine);
     }
+    if (clicks.active && control < 8 && event && event[1] && encoder_held(control & 3))
+        clicks.cancelled |= 1u << (control & 3);
     if ((control == 5 || control == 6) && pad_settings(id)) return 0;
     return stock<u32(u32, u32, const u32*, u32)>(OPXY_STOCK(8d4d63b0))(key, control, event, fine);
 }
@@ -807,10 +896,10 @@ u32 sdk_sample_multi_control(u32 key, u32 control, const u32* event, u32 fine) {
 /// @return Whether the gesture was handled by this path.
 u32 sdk_sample_multi_press(const u32* controller, u32 track, u32 button) {
     const u32 id = track < kTracks ? track_engine(track) : kNoEngine;
-    if (!controller || !drum_controls(id) || button < 10 || button > 13) return id;
+    if (!controller || track >= kTracks || button < 10 || button > 13) return id;
     const u32 knob = button - 10;
     const bool shifted = shift_held();
-    if (shifted ? knob != 1 && knob != 2 : knob != 0 && knob != 3) return id;
+    if (!owns_pad_press(id, knob, shifted)) return id;
     const u32 mask = controller[2] & 0x00ffffffu;
     for (u32 pad = 0; pad < 24; ++pad) {
         if (!(mask & (1u << pad))) continue;

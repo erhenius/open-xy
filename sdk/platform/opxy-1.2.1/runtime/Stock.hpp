@@ -91,7 +91,7 @@ OPXY_STOCK_AT(kScreen, 8400b9d0);
 /// KScreen while the sample browser is open.
 const u32 kSampleBrowserScreen = 4;
 /// 64 per-sample phase increments of the voice being rendered.
-const u32 kPitchIncrements = 0x11902c00;
+OPXY_STOCK_AT(kPitchIncrements, 11902c00);
 /// Sample object the allocator publishes before a factory call.
 OPXY_STOCK_AT(kCurrentSample, 84052fc0);
 /// Stock voice method-table entry +40.
@@ -173,7 +173,7 @@ inline bool shift_held() { return stock<u32()>(OPXY_STOCK(8d51f184))() != 0; }
 /// Its vtable.
 OPXY_STOCK_AT(kInstrumentController, 8400dff8);
 /// Stock address for instrument page in this firmware profile.
-const u32 kInstrumentPage = 0x080238bc;
+OPXY_STOCK_AT(kInstrumentPage, 080238bc);
 /// @brief Read the current GUI controller, including during screen changes.
 /// @return The foreground controller's vtable, or zero while the stack is empty.
 inline u32 top_controller_vtable() {

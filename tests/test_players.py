@@ -777,7 +777,7 @@ class PlayerInstrument(unittest.TestCase):
         # The alias, whole: a drum-table machine is 4, any other engine itself.
         alias = (PLATFORM / 'drum/DrumMachines.cpp').read_text(encoding='utf-8')
         self.assertEqual(re.findall(r'\nopxy::u32 sdk_drum_alias\(opxy::u32 engine\) \{([^\n]*)\}', alias),
-                         [' return sdk_drum_machine(engine) ? 4 : engine; '])
+                         [' return sdk_drum_kit_engine(engine) ? 4 : engine; '])
         lookup = alias[alias.index('sdk_drum_machine(opxy::u32 engine) {'):]
         lookup = lookup[:lookup.index('\n}\n')]
         self.assertEqual(re.findall(r'sdk_\w+_machines\b', lookup), ['sdk_drum_machines'])  # the drum table only
@@ -1530,6 +1530,9 @@ class PlayerProjectStateDeclaration(unittest.TestCase):
         native.check_companion_room([saved] * 237, {'drum_locks'})
         with self.assertRaisesRegex(Exception, '238 machines leave a project companion less room than its step locks'):
             native.check_companion_room([saved] * 238, {'drum_locks'})
+        native.check_companion_room([saved] * 219, {'drum_locks', 'multi_lfo'})
+        with self.assertRaisesRegex(Exception, '220 machines leave a project companion less room'):
+            native.check_companion_room([saved] * 220, {'drum_locks', 'multi_lfo'})
         native.check_companion_room([saved] * 256, set())  # no step locks to keep
 
     def test_a_big_rooms_memory_is_its_own_machines(self):
@@ -2046,7 +2049,7 @@ class PlayerShiftButtons(unittest.TestCase):
         patch = next(p for p in profile['patches'] if p.get('symbol') == KEY_HOOK)
         self.assertEqual(patch['service'], 'control_keys')
         self.assertEqual(patch['symbols'], {'player_buttons': 'sdk_buttons_key_queue', 'extensions': KEY_HOOK})
-        self.assertEqual(profile['services']['control_keys'], ['extension', 'shiftButtons', 'controlNotes'])
+        self.assertEqual(profile['services']['control_keys'], ['multi_lfo', 'extension', 'shiftButtons', 'controlNotes'])
         self.assertEqual(profile['services']['player_buttons'], ['shiftButtons'])
         self.assertFalse(patch_active(patch, plain_services))
         self.assertTrue(patch_active(patch, services))
@@ -2054,8 +2057,9 @@ class PlayerShiftButtons(unittest.TestCase):
         self.assertEqual(hook_symbol(patch, {'control_keys', 'extensions'}), KEY_HOOK)
         self.assertEqual(hook_symbol(patch, {'control_keys', 'extensions', 'player_buttons'}), 'sdk_buttons_key_queue')
         # Its next step: the extensions' router, or kit_absent (stock's dispatcher) without them.
-        self.assertEqual(native.service_fallbacks(services)['extensions'], {'sdk_extensions_key': 'kit_absent'})
-        self.assertNotIn('extensions', native.service_fallbacks(plain_services))
+        self.assertEqual(native.service_fallbacks(services)['extensions'],
+                         {'sdk_extensions_master': 'kit_absent', 'sdk_extensions_key': 'kit_absent'})
+        self.assertNotIn('sdk_extensions_key', native.service_fallbacks(plain_services)['extensions'])
         # The extensions still feed queued_control from that site.
         from tooling.extensions import check_profile
         check_profile(profile)
@@ -2467,7 +2471,7 @@ class StockPlayer(unittest.TestCase):
         self.assertEqual([(p['address'], p['before'], p['service']) for p in hook],
                          [('0x8d5b79f0', '980d00e80000', 'drums')])
         asm = (PLATFORM / 'drum/drum_hooks.s').read_text(encoding='utf-8')
-        self.assertIn('extensions_drum_classify:\n    DRUM_ALIAS_R0\n    CC = R0 < 3 (IU);\n    LINK 0;\n'
+        self.assertIn('    IF CC JUMP .Lclassify;\n    DRUM_ALIAS_R0\n.Lclassify:\n    CC = R0 < 3 (IU);\n    LINK 0;\n'
                       '    JUMP.L stock_drum_classify_tail;', asm)
 
     def test_enum_turn_hook_matches_stock_frame_and_continuations(self):
@@ -2631,10 +2635,13 @@ class StockPlayer(unittest.TestCase):
         self.assertEqual(sha(data), config()['stock_sha256'])
         at = mapped_offset(ldr(data), 0x8409f6d0, 64)
         words = struct.unpack('<16I', data[at:at+64])
+        # The addresses behind the names the player table and Players.hpp use.
+        named = {name: int(address, 16) for file in ('player/Players.hpp', 'player/player_object.cpp.in')
+                 for name, address in re.findall(r'^OPXY_STOCK_AT\((\w+), ([0-9a-f]{8})\);',
+                                                 (PLATFORM / file).read_text(encoding='utf-8'), re.M)}
         for i, entry in enumerate(vtable()):
             if i not in {2, 3, 5, 6, 7, 10, 13}:
-                self.assertEqual(int(entry.split('(')[1].rstrip(')'), 16), words[i])
-        header = (PLATFORM / 'player/Players.hpp').read_text(encoding='utf-8')
+                name = re.fullmatch(r'(?:opxy::platform::)?(\w+)\.pointer\(\)', entry)[1]
+                self.assertEqual(named[name], words[i])
         for index, name in ((6, 'Release'), (7, 'Reset'), (10, 'AllOff'), (11, 'Active'), (13, 'Step')):
-            address = int(re.search(r'kMaestro'+name+r' = (0x[0-9a-f]+)', header)[1], 16)
-            self.assertEqual(address, words[index])
+            self.assertEqual(named['kMaestro' + name], words[index])
