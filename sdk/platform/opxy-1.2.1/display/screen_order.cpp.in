@@ -49,7 +49,7 @@ opxy::u32 sdk_screen_next(opxy::platform::ScreenCursor* cursor, opxy::u32 select
     opxy::platform::InstrumentOffer offer{};
     if (sdk_instrument_screen) {
         sdk_instrument_screen(selected < @PAGE_LIMIT@ ? selected : 0, offer);
-        instrument = !substitute && offer.page > 1 && offer.page < @PAGE_LIMIT@ &&
+        instrument = !substitute && offer.page > 1 && offer.page < @PAGE_LIMIT@ - 1 &&
                      offer.page != selected && sdk_screen_owned(offer.page) == 1;
         if (instrument) substitute = offer.page;
     }
