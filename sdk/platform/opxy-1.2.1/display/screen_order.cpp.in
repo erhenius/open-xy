@@ -48,7 +48,9 @@ opxy::u32 sdk_screen_next(opxy::platform::ScreenCursor* cursor, opxy::u32 select
     sdk_drawing_instrument = false;
     opxy::platform::InstrumentOffer offer{};
     if (sdk_instrument_screen) {
-        sdk_instrument_screen(selected < @PAGE_LIMIT@ ? selected : 0, offer);
+        const bool eligible = selected < @PAGE_LIMIT@ - 1 ||
+                              (selected >= opxy::platform::kFirstModPage && sdk_screen_owned(selected) == 1);
+        sdk_instrument_screen(eligible ? selected : 0, offer);
         instrument = !substitute && offer.page > 1 && offer.page < @PAGE_LIMIT@ - 1 &&
                      offer.page != selected && sdk_screen_owned(offer.page) == 1;
         if (instrument) substitute = offer.page;

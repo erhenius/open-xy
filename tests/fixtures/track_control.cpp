@@ -454,7 +454,7 @@ opxy::platform::Address opxy::platform::host_stock_address(opxy::platform::Addre
 }
 
 int sdk_screen_owned(u32 page) {
-    return page == hud_page ? hud_ready : page == 218 || page == 220 || page == other_hud;
+    return page == hud_page ? hud_ready : page == opxy::platform::kFirstModPage + 700 || page == 218 || page == 220 || page == other_hud;
 }
 u32 send_refreshes, monitor_starts, monitor_pages;
 u32 artwork_calls, artwork_page;
@@ -494,7 +494,7 @@ static void check_frame(u32 source, u32 replacement, u32 position) {
         cursor.slot += 4;
     } while (sdk_screen_next(&cursor, source));
     require(visited[74] == !(source == 74 && replacement), "Menu visibility");
-    require(count == (replacement ? 254u : 255u), "Wrong slot count");
+    require(count == (replacement && source < 255 ? 254u : 255u), "Wrong slot count");
     require(!visited[255], "The loader slot must remain unused by resident pages");
     if (source < 255) require(visited[source] == !replacement, "Missing screen slot");
     const u32 expected_page = replacement ? replacement : source == 2 ? 221 : source;
@@ -567,6 +567,11 @@ static void check_instrument_screen() {
     held_keys = (1u << 14) | (1u << 21) | (1u << 2);
     check_frame(46, hud_page, 46);
     require(last_frame.heldTracks == 129 && last_frame.instrument, "Wrong outer track bits");
+    // Only the registered virtual page can lend its foreground position.
+    check_frame(opxy::platform::kFirstModPage + 700, hud_page, 1);
+    require(visible, "Loaded instrument declined its HUD");
+    check_frame(opxy::platform::kFirstModPage + 701, 0, 0);
+    require(!visible, "Unregistered page offered a HUD");
     check_frame(256, 0, 0);
     require(!visible, "Invalid source page substituted");
     check_frame(2, hud_page, 2);

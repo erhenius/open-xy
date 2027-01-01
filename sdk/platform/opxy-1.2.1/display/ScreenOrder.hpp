@@ -111,12 +111,16 @@ template <u32 Slots> struct ScreenOrder {
         if (painted == 0) {
             base = cursor.slot - 4;
             const bool valid = paintable(selected);
-            const bool replaceable = selected < Slots && (valid || (instrument && selected == 1));
+            // A loaded page is a logical identifier. Its transient slot belongs to the loader.
+            const bool dynamic = selected >= kFirstModPage;
+            const bool registered = dynamic && owned(selected) == 1;
+            const bool replaceable = (selected < Slots - 1 && (valid || (instrument && selected == 1))) ||
+                                     (instrument && registered);
             from = replaceable && paintable(substitute) && substitute != selected ? selected : 0;
             to = from ? substitute : 0;
             promoted = after = 0;
             if (valid && (!from || instrument)) {
-                if (owned(selected) == 1) {
+                if (dynamic ? registered : owned(selected) == 1) {
                     promoted = selected;
                 } else if (!from) {
                     const u32 own = sample(selected);

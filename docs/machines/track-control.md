@@ -204,6 +204,9 @@ The compositor makes the final decision each frame.
   The borrowed frame includes the selected instrument (1–8), module, source
   page for this layout, held track keys (bit 0 for track 1), Shift, Tempo and
   Instrument. Return true to offer the controller's own registered display.
+- A registered loaded machine can also be the foreground instrument. Treat its
+  logical page number as an opaque identifier. It can exceed 65535. The last
+  physical slot stays with the loader and the controller keeps its own slot.
 - An active player has priority. The controller replaces the selected page at
   the instrument layer, below stock overlays. While drawing that page,
   `from_control()` reads this Aux controller's words. All other pages keep
