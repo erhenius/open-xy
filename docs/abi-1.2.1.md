@@ -1524,6 +1524,20 @@ attempts per request, on ticks 1, 16, 32 and 48. A load, reset or completed
 workspace write cancels pending work. The queue runs outside the save callback
 and uses the existing GUI tick hook. No machine supplies a path.
 
+**Workspace recall verification.** The OP-XY hardware test with standalone
+Morph on AUX 4 passed on the full memory layout. In emu-xy `f6be675b`, the
+same image passed two independent overwrite tests on persistent virtual
+storage. One used AUX capture with a stock parameter change. The other
+changed both scenes only in the M2 overlay, leaving the original sound
+unchanged. This distinction matters because a stock edit can trigger its
+own workspace save and mask a missed request.
+
+Both the named project and the workspace retained the new scenes after the
+overwrite and two cold starts with an unedited save between them. All 14
+replay checks passed. The 16 companion records across both runs had valid
+project bindings and controller data. These tests cover completed saves.
+They do not measure write latency or recovery from power loss during a write.
+
 Stock loads every project, the workspace at startup and each project opened,
 through `load_project(path, commit)` (`0x8d5890b0`). It deserializes the file
 into the inactive of its two project buffers with one call,
