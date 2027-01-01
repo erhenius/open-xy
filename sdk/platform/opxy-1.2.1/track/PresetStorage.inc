@@ -9,6 +9,48 @@ void (*finishProjectRead)(const platform::ControlMachine&);
 // The project loader supplies controllerDestination separately after the read.
 const platform::ControlMachine* deliveredController;
 u32 deliveredGeneration;
+// The single GUI processor runs a file task and the GUI event task. Only
+// the former publishes a completed named save. Only the latter queues
+// a stock workspace update. Never enter the writer from a save callback.
+struct WorkspaceRequest {
+    u32 project, generation, attempts;
+    volatile u32 pending;
+
+    void cancel() { pending = 0; }
+
+    bool active() const {
+        return !platform::word(kProjectLoading) && project &&
+               project == platform::word(OPXY_STOCK(840a0524)) &&
+               generation == platform::word(OPXY_STOCK(840a0538));
+    }
+
+    void request(u32 buffer, u32 gen) {
+        cancel();
+        project = buffer;
+        generation = gen;
+        attempts = 0;
+        __asm__ volatile("" ::: "memory");
+        pending = 1;
+    }
+
+    void tick() {
+        if (!pending) return;
+        __asm__ volatile("" ::: "memory");
+        if (!active()) { cancel(); return; }
+        // Stock workspace job, same queue and fixed OS-owned path as the
+        // normal autosave task. Zero means accepted. No controller path.
+        if (attempts && ++attempts % 16u) return;
+        if (!attempts) attempts = 1;
+        const u32 result = platform::stock<u32(const char*)>(OPXY_STOCK(8d4df89c))(
+            platform::at<const char>(OPXY_STOCK(840a7584)));
+        if (!result || attempts >= 48u) cancel();
+    }
+};
+static WorkspaceRequest workspaceRequest{};
+void requestControllerWorkspace(u32 buffer, u32 generation) {
+    workspaceRequest.request(buffer, generation);
+}
+void cancelControllerWorkspace() { workspaceRequest.cancel(); }
 struct StorageAccess {
     using Service = track_control::PresetStorage;
     using Result = track_control::PresetResult;
@@ -42,6 +84,7 @@ struct StorageAccess {
         for (u32 t = 0; t < control::all_tracks; ++t) withdraw(t);
     }
     void forget() {
+        cancelControllerWorkspace();
         controllerDestination = 0;
         finishProjectRead = nullptr;
         deliveredController = nullptr;

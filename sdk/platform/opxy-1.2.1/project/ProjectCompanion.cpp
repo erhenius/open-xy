@@ -49,7 +49,10 @@ namespace master_processor = opxy::platform::master_processor;
 #ifdef OPXY_PRESET_STORAGE
 // GUI only. Opaque identity of the buffer that supplied the next companion.
 // Never serialize it, dereference it or retain the outgoing project.
-namespace opxy::detail { u32 controllerDestination; }
+namespace opxy::detail {
+u32 controllerDestination;
+void finishControllerSave(const char* path, bool complete);
+}
 #endif
 
 /// Local name for `__UINT32_TYPE__` in project companion serialization.
@@ -2184,6 +2187,9 @@ u32 sdk_project_save(void* project, const char* path) {
             if (!(how = write_companion(project, bytes, crc, partable, how))) break;
         if (takes_part) notice = kOtherPlayersLost;
         if (!companion_whole(companion)) notice = kDiskFull;
+#ifdef OPXY_PRESET_STORAGE
+        opxy::detail::finishControllerSave(path, !notice);
+#endif
     }
     sdk_project_saving = nullptr;
     return saved;

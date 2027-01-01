@@ -42,6 +42,8 @@ extern u32 controllerDestination;
 extern void (*finishProjectRead)(const platform::ControlMachine&);
 extern const platform::ControlMachine* deliveredController;
 extern u32 deliveredGeneration;
+void requestControllerWorkspace(u32, u32);
+void cancelControllerWorkspace();
 }
 #endif
 
@@ -678,7 +680,42 @@ u32 read_text(kept_files::File* file) {
 }
 
 #ifdef OPXY_PRESET_STORAGE
+// Compare only the actual resident payloads written by the ordinary writer.
+// Paths, stamps, copy IDs and non-controller sections vary independently.
+// The existing save routine serializes file operations on this processor.
+struct ControllerDigest {
+    u32 count, bytes, hash;
+    void append(const char* name, const unsigned char* data, u32 n) {
+        if (!count) hash = 2166136261u;
+        ++count;
+        bytes += n;
+        while (*name) hash = (hash ^ static_cast<unsigned char>(*name++)) * 16777619u;
+        hash = (hash ^ n) * 16777619u;
+        for (u32 i = 0; i < n; ++i) hash = (hash ^ data[i]) * 16777619u;
+    }
+    bool equals(const ControllerDigest& other) const {
+        return count == other.count && bytes == other.bytes && hash == other.hash;
+    }
+};
+ControllerDigest writingController, workspaceController;
+u32 saveBufferId, saveGeneration, workspaceBuffer, workspaceGeneration;
+bool saveForOpenProject;
+void resetControllerWrites() {
+    writingController = workspaceController = {};
+    saveBufferId = workspaceBuffer = 0;
+    saveForOpenProject = false;
+    opxy::detail::cancelControllerWorkspace();
+}
+void startControllerWrite(const char* path) {
+    writingController = {};
+    saveBufferId = opxy::platform::word(OPXY_STOCK(840a0524));
+    saveGeneration = opxy::platform::word(OPXY_STOCK(840a0538));
+    if (opxy::platform::word(kProjectLoading)) saveBufferId = 0;
+    saveForOpenProject = path && *path && !older_version(path) &&
+                         (!*current || same(path, current)) && !same(path, kWorkspace);
+}
 void cancelRead() {
+    resetControllerWrites();
     for (auto& pending : pendingRead) pending.engine = 0;
     pendingCount = 0;
     opxy::detail::finishProjectRead = nullptr;
@@ -897,6 +934,9 @@ static void begin_machines(Stream& out, bool held, const char* path) {
 /// @param file Open stream owned by the caller.
 /// @return Value of `held + listed` on completion.
 extern "C" u32 sdk_control_kept_write(void* file) {
+#ifdef OPXY_PRESET_STORAGE
+    startControllerWrite(sdk_project_saving);
+#endif
     Stream out(static_cast<kept_files::File*>(file));
     // The working copy, a backup and an autosave are of the project stock's settings name.
     const char* path = sdk_project_saving;
@@ -969,6 +1009,10 @@ extern "C" u32 sdk_control_kept_write(void* file) {
         // One that would take the companion past what its readers take is not kept,
         // so the rest of the companion still loads.
         if (out.written() + (listed ? 0 : first) + length_of(id) + length + 62 > section_budget()) continue;
+#ifdef OPXY_PRESET_STORAGE
+        if (!h && m && opxy::platform::residentPrefix(*m))
+            writingController.append(id, data, count);
+#endif
         if (listed++) out.put(",\n        \"");
         else begin_machines(out, held, path);
         out.put(id);
@@ -990,6 +1034,29 @@ extern "C" u32 sdk_control_kept_write(void* file) {
 ///     pending.
 /// @param path Storage path valid for this operation.
 void sdk_control_kept_load(const char* path) { load_kept(path); }
+
+#ifdef OPXY_PRESET_STORAGE
+// The writer may retry a companion. Only its final complete attempt counts.
+namespace opxy::detail {
+void finishControllerSave(const char* path, bool complete) {
+    const u32 buffer = saveBufferId;
+    saveBufferId = 0;
+    if (!complete || !path || !buffer || !writingController.count ||
+        platform::word(kProjectLoading) || buffer != platform::word(OPXY_STOCK(840a0524)) ||
+        saveGeneration != platform::word(OPXY_STOCK(840a0538))) return;
+    if (same(path, kWorkspace)) {
+        workspaceController = writingController;
+        workspaceBuffer = buffer;
+        workspaceGeneration = saveGeneration;
+        cancelControllerWorkspace();
+    } else if (saveForOpenProject && same(path, current) &&
+               (workspaceBuffer != buffer || workspaceGeneration != saveGeneration ||
+                !writingController.equals(workspaceController))) {
+        requestControllerWorkspace(buffer, saveGeneration);
+    }
+}
+}
+#endif
 
 /// @brief The open project's name, from stock's own routine for the project screen (8d4e19d8).
 /// @param out Receives the name and a zero.
