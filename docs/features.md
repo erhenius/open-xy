@@ -35,6 +35,7 @@ Use distinct names and include only features the code actually needs.
 | `globalState` | Player storage shared across projects |
 | `heldRootUpdates` | Players can resume [held keys after rests](machines/player.md#held-keys-after-rests) |
 | `ampEnvelope` | Drum kit amplitude envelope resource |
+| `instrumentScreen` | [Offer a registered Aux controller display on an instrument](machines/track-control.md#instrument-screen) |
 | `settled` | Voice idle detection callback |
 | `usbHost` | USB host driver in `extension.json` only |
 
