@@ -1680,6 +1680,9 @@ extern "C" __attribute__((optimize("Os"))) void sdk_gui_tick() {
     sdk_control_activity = receive_input_note;
     stock<void()>(OPXY_STOCK(8d580074))();
     ++gui_ticks;
+#ifdef OPXY_PRESET_STORAGE
+    opxy::detail::workspaceRequest.tick();
+#endif
     const ReadyScope ready_scope;
 #ifdef OPXY_TAPE_HOST
     sdkTapeLiftTick();

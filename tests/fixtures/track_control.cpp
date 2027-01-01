@@ -548,7 +548,20 @@ static void serviceTick() {
 #ifdef OPXY_PRESET_STORAGE
 #include "preset_storage.inc"
 #endif
+#ifdef OPXY_PRESET_STORAGE
+static unsigned workspaceRequests, workspaceBusy;
+static const char workspaceRoot[] = "/fat32/projects/workspace.xy";
+static opxy::u32 requestSaveForTest(const char* root) {
+    if (root != workspaceRoot) std::abort();
+    ++workspaceRequests;
+    return workspaceBusy;
+}
+#endif
 opxy::platform::Address opxy::platform::host_stock_address(opxy::platform::Address address) {
+#ifdef OPXY_PRESET_STORAGE
+    if (address == 0x8d4df89c) return reinterpret_cast<Address>(&requestSaveForTest);
+    if (address == 0x840a7584) return reinterpret_cast<Address>(workspaceRoot);
+#endif
 #ifdef OPXY_PRESET_STORAGE
     if (const auto file = preset_test::lookup(address)) return file;
 #endif
