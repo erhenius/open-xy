@@ -46,6 +46,11 @@ namespace multi_lfo = opxy::platform::multi_lfo;
 #endif
 
 namespace master_processor = opxy::platform::master_processor;
+#ifdef OPXY_PRESET_STORAGE
+// GUI only. Opaque identity of the buffer that supplied the next companion.
+// Never serialize it, dereference it or retain the outgoing project.
+namespace opxy::detail { u32 controllerDestination; }
+#endif
 
 /// Local name for `__UINT32_TYPE__` in project companion serialization.
 using opxy::u32;
@@ -2420,6 +2425,10 @@ u32 sdk_project_load(void* project, const char* path) {
     if (loaded && project && path) {
         sdk_project_locks_loaded(project, apply_companion(project, path));
         sdk_project_loaded(path);
+#ifdef OPXY_PRESET_STORAGE
+        opxy::detail::controllerDestination =
+            static_cast<u32>(reinterpret_cast<opxy::platform::Address>(project));
+#endif
     }
 #ifdef OPXY_MULTI_LFO
     multi_lfo::loadEnd(lfo_applies ? lfo_version : 0, loaded && project && path, project);
