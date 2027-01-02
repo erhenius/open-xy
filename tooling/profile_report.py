@@ -210,7 +210,12 @@ def create(package, paths, name, url, out, source_sdk=None):
         from .collection_profile import run
         commit = run('source', source_sdk, package, machine=name)['commit']
     else:
-        _, machines, _ = native.configuration(native.package_collection(package), native.package_layout(package))
+        # Match verification's selection. Resident extensions can require full memory and a loader base.
+        options = manifest.get('loadable', {})
+        _, machines, _ = native.configuration(
+            native.package_collection(package), native.package_layout(package),
+            memory=native.package_memory(package), late=manifest.get('late_blocks', False),
+            loader_base=bool(options.get('base')), loadable=options.get('machines', ()))
         machine = next((m for m in machines if m.id == name), None)
         require(machine is not None, 'Unknown package machine')
         # Publication binds the tested source tree, not an arbitrary user-supplied SHA.

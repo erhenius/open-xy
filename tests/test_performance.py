@@ -43,6 +43,32 @@ def selection(entries):
 
 
 class Performance(unittest.TestCase):
+    def test_report_restores_resident_selection(self):
+        from machine_fixtures import fixture_entries
+        from tooling import profile_report
+        from tooling.formats import sha
+
+        with TemporaryDirectory() as root:
+            package = Path(root)
+            entries = [dict(path=str(e['path'])) for e in fixture_entries('probesynth')]
+            entries.append(fixture(package, 'router'))
+            files = {'analysis/compile-report.json': b'{"profiling":true,"benchmark_cases":[{}]}',
+                     'candidate/os.ldr': b'non-firmware placeholder'}
+            for key, data in files.items():
+                target = package / key
+                target.parent.mkdir()
+                target.write_bytes(data)
+            manifest = dict(collection=entries, profiling=True, memory='full',
+                            files={key: sha(data) for key, data in files.items()})
+            # Without a loader, the project really is invalid. With it, selection
+            # succeeds and the reader reaches the independent machine-name check.
+            for loader, reason in [(False, 'Performance services need'), (True, 'Unknown package machine')]:
+                manifest['loadable'] = dict(base=loader)
+                (package / 'manifest.json').write_text(json.dumps(manifest))
+                with self.subTest(loader=loader), self.assertRaisesRegex(ValueError, reason):
+                    profile_report.create(package, [], 'absent', None, package / 'unused')
+                self.assertFalse((package / 'unused').exists())
+
     def test_planner(self):
         with TemporaryDirectory() as root:
             entries = [fixture(root, name) for name in CLIENTS]
