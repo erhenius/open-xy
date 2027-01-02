@@ -1509,6 +1509,21 @@ newlib `fopen`, `fread` and `fclose` (`0x8fed0348`, `0x8fed05bc`,
 The machines it lists are the collection's, from their link-time numbers; a
 kit leaves out machines with number 0. A failed save writes nothing.
 
+For resident controllers with `presetStorage`, the companion writer tracks the
+count, byte total and a 32-bit change detector over the serialized controller
+IDs, lengths and data. A successful named save of the open project can request
+a workspace refresh when there is no matching workspace record for this
+buffer and generation. Backup paths and incomplete saves do not request one.
+This comparison is independent of the companion's project CRC.
+
+The GUI tick calls the stock workspace queue at `8d4df89c` with the fixed
+stock path at `840a7584` (`/fat32/projects/workspace.xy`). Zero means accepted.
+The tick rechecks the loading flag (`840a0528`), buffer (`840a0524`) and
+generation (`840a0538`). Requests coalesce. A busy queue gets at most four
+attempts per request, on ticks 1, 16, 32 and 48. A load, reset or completed
+workspace write cancels pending work. The queue runs outside the save callback
+and uses the existing GUI tick hook. No machine supplies a path.
+
 Stock loads every project, the workspace at startup and each project opened,
 through `load_project(path, commit)` (`0x8d5890b0`). It deserializes the file
 into the inactive of its two project buffers with one call,

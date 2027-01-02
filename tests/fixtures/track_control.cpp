@@ -1033,6 +1033,7 @@ static void check_panel() {
 int main() {
 #ifdef OPXY_TEST_PRESET_RECALL
     preset_test::projectRecall();
+    preset_test::workspaceRecall();
     return 0;
 #endif
 #ifdef OPXY_PRESET_STORAGE

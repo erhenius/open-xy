@@ -10,6 +10,7 @@ void (*sdk_control_starting)(const opxy::platform::ControlMachine&) = nullptr;
 const opxy::platform::CompanionMachine probeCatalog[] = {{"probesynth", nullptr, nullptr, false}, {}};
 const opxy::platform::CompanionMachine* sdk_companion_machines = probeCatalog;
 opxy::u32 sdk_companion_reserved = 0;
+namespace opxy::detail { void finishControllerSave(const char*, bool); }
 namespace preset_test {
 u8 scene;
 u32 saves, loads, copied;
@@ -76,6 +77,79 @@ void projectRecall() {
     m.ready = readyFn;
     sdk_control_kept_load("empty.xy");
     CHECK_PAIR(!opxy::detail::finishProjectRead && !host_heap::blocks && !scene);
+}
+
+// Model the completion callback separately from serialization. The same
+// controller bytes can be committed to a named file or the startup workspace.
+void workspaceRecall() {
+    start("probesynth", 5);
+    rows[2].save = [](u8* dst) -> u32 { dst[0] = scene; return 1; };
+    const auto finish = [](const char* path, bool complete = true) {
+        writeProject(scene);
+        opxy::detail::finishControllerSave(path, complete);
+    };
+    const auto tick = [](unsigned count) {
+        for (unsigned i = 0; i < count; ++i) serviceTick();
+    };
+
+    scene = 1;
+    finish(workspaceRoot);
+    finish("demo.xy");
+    tick(2);
+    CHECK_PAIR(!workspaceRequests);
+
+    // Change only the controller. No stock parameter edit triggers an autosave.
+    scene = 2;
+    finish("demo.xy", false);
+    tick(2);
+    CHECK_PAIR(!workspaceRequests);
+    finish("demo.xy");
+    finish("demo.xy");
+    CHECK_PAIR(!workspaceRequests);
+    tick(2);
+    CHECK_PAIR(workspaceRequests == 1);
+    finish(workspaceRoot);
+    finish("demo.xy");
+    tick(2);
+    CHECK_PAIR(workspaceRequests == 1);
+
+    // A busy stock queue gets a bounded retry. A completed workspace
+    // write supersedes a pending request, even before the next tick.
+    scene = 1;
+    workspaceBusy = 1;
+    finish("demo.xy");
+    tick(1);
+    CHECK_PAIR(workspaceRequests == 2);
+    workspaceBusy = 0;
+    tick(16);
+    CHECK_PAIR(workspaceRequests == 3);
+    finish("demo.xy");
+    finish(workspaceRoot);
+    tick(2);
+    CHECK_PAIR(workspaceRequests == 3);
+
+    scene = 2;
+    finish("demo.xy");
+    project_loading = 1;
+    opxy::detail::workspaceRequest.tick();
+    project_loading = 0;
+    tick(1);
+    CHECK_PAIR(workspaceRequests == 3 && !opxy::detail::workspaceRequest.pending);
+    finish("demo.xy");
+    ++generation;
+    opxy::detail::workspaceRequest.tick();
+    CHECK_PAIR(workspaceRequests == 3 && !opxy::detail::workspaceRequest.pending);
+    // A permanently busy queue must eventually stop retrying.
+    workspaceBusy = 1;
+    finish("demo.xy");
+    tick(64);
+    CHECK_PAIR(workspaceRequests == 7 && !opxy::detail::workspaceRequest.pending);
+    workspaceBusy = 0;
+    finish("demo.xy");
+    CHECK_PAIR(opxy::detail::workspaceRequest.pending);
+    sdk_control_forget();
+    tick(1);
+    CHECK_PAIR(workspaceRequests == 7 && !opxy::detail::workspaceRequest.pending);
 }
 } // namespace preset_test
 #endif

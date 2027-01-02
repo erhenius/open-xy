@@ -278,6 +278,28 @@ No buffers are retained. The project companion is separate from these
 files. Deferred controller data must arrive before initializing empty
 scene banks from the current sound.
 
+### Saving controller edits with a project
+
+Editing a scene on an instrument overlay can change only the controller's
+saved bytes. Stock can then save the named project while leaving an older
+scene in the startup workspace. With `presetStorage`, the SDK checks the
+resident controller records after a successful save of the open project.
+If they differ from the last workspace save for that project, the next GUI
+tick requests a stock workspace save. This needs no extra machine callback.
+A project change cancels a pending request.
+
+Keep validated data from `control_load` available to `control_save` even
+before the first usable track selection. Returning zero in that interval
+can drop the controller's entry on an early workspace save. Discard pending
+data when the controller resets or a different project loads.
+
+To check recall, save two different scenes in a disposable project. Edit
+only the overlay, overwrite that project and let the save finish. Restart
+from the workspace without manually opening the named project. Check both
+scenes, save without edits and restart again. Repeat using an AUX capture
+that also changes a stock control. The two paths exercise different save
+triggers.
+
 ### Reading and setting other tracks
 
 A track control machine reaches instrument tracks 1-8 (indices 0..7) through these operations:
