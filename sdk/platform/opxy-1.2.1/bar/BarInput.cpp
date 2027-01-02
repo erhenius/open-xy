@@ -15,15 +15,33 @@ u32 sdkBarStockShiftPress(void*, const u32*) __asm__("sdk_bar_stock_shift_press"
 namespace {
 using namespace opxy::platform;
 
+/// Physical BAR key code.
 const u32 bar_key = 25;
 
 // GUI only. Keep values across events, never a borrowed panel/event pointer.
 // A zero count means the last kNumbered selection no longer owns BAR-up.
+/// Identity of the editing context that owns a numbered selection.
 struct PagePin {
-    u32 track, page, count, project, generation, pattern;
+    /// Selected track index.
+    u32 track;
+    /// Page chosen by the numbered key.
+    u32 page;
+    /// Bar count, or zero when no selection is pinned.
+    u32 count;
+    /// Current project identity.
+    u32 project;
+    /// Project generation at selection time.
+    u32 generation;
+    /// Pattern identity used to reject a stale release.
+    u32 pattern;
 };
-PagePin pin, pending;
+/// Explicit selection held until BAR up.
+PagePin pin;
+/// One-frame guard for a late stock advance.
+PagePin pending;
+/// Time when the last owned BAR key was released.
 u32 released_at;
+/// @return Low word of the current time in microseconds.
 u32 clockUs()
 {
     opxy::extensions::Time now = 0;
@@ -31,14 +49,21 @@ u32 clockUs()
     return u32(now);
 }
 
+/// @param t Track index.
+/// @return Currently selected pattern.
 u32 currentPattern(u32 t)
 {
     return stock<u32(u32)>(OPXY_STOCK(8d586014))(t);
 }
+/// @param t Track index.
+/// @return Selected edit page.
 u32 editPage(u32 t)
 {
     return stock<u32(u32)>(OPXY_STOCK(8d585fb4))(t);
 }
+/// Remember an explicit selection until release.
+/// @param t Track index.
+/// @param page Selected edit page.
 void pinEditor(u32 t, u32 page)
 {
     stock<void(u32, u32)>(OPXY_STOCK(8d587458))(t, page);
@@ -47,50 +72,73 @@ void pinEditor(u32 t, u32 page)
     }
 }
 
+/// Stock key adapter used only during the press callback.
 struct BarPanel {
+    /// Borrowed stock control object.
     void* controller;
+    /// Current key event, borrowed during dispatch.
     const u32* event;
+    /// @return Physical key code.
     u32 key() const
     {
         return event[0];
     }
+    /// @return Whether BAR is down.
     bool barHeld() const
     {
         return stock<u32(u32)>(OPXY_STOCK(8d5b7d7c))(bar_key) != 0;
     }
+    /// Cancel the ordinary BAR tap after a numbered selection.
     void cancelBarTap()
     {
         static_cast<u8*>(controller)[8] = 0;
     }
+    /// @return Track targeted by the current panel.
     u32 track() const
     {
         return byte(kSelectedTrack);
     }
+    /// @return True if Shift is down.
     bool shiftHeld() const
     {
         return opxy::platform::shift_held();
     }
+    /// @param t Track index.
+    /// @return Number of bars in the pattern.
     static u32 barCount(u32 t)
     {
         return stock<u32(u32)>(OPXY_STOCK(8d585fe4))(t);
     }
+    /// @return True while the edit context is available.
     static bool ready()
     {
         return !word(OPXY_STOCK(840a0528)) && word(OPXY_STOCK(840a0524));
     }
+    /// @param t Track index.
+    /// @param source Original bar.
+    /// @param destination Newly allocated bar.
+    /// @return True on a successful copy.
     bool copyBar(u32 t, u32 source, u32 destination)
     {
         stock<void(u32, u32)>(OPXY_STOCK(8d5819cc))(t, source);
         return stock<u32(u32, u32)>(OPXY_STOCK(8d582680))(t, destination) != 0;
     }
+    /// Set the edited pattern length.
+    /// @param t Track index.
+    /// @param count New length in bars.
     void setCount(u32 t, u32 count)
     {
         stock<void(u32, u32)>(OPXY_STOCK(8d587508))(t, count);
     }
+    /// Publish a changed length.
+    /// @param t Track index.
     void notifyTrack(u32 t)
     {
         stock<void(u32, u32)>(OPXY_STOCK(8d592190))(OPXY_STOCK(860c6adc), t);
     }
+    /// Select an edit page without moving playback.
+    /// @param t Track index.
+    /// @param page Requested page.
     void selectPage(u32 t, u32 page)
     {
         cancelBarTap();
@@ -116,12 +164,16 @@ struct BarPanel {
                    currentPattern(t)};
         }
     }
+    /// @param shifted Whether to use stock Shift handling.
+    /// @return Original handler result.
     u32 original(bool shifted) const
     {
         pin.count = 0;
         return shifted ? sdkBarStockShiftPress(controller, event)
                        : sdkBarStockPress(controller, event);
     }
+    /// @param alt Whether this came through the alternate press site.
+    /// @return Control disposition for the stock caller.
     u32 dispatch(bool alt)
     {
         using namespace opxy::extensions::bars;
@@ -180,6 +232,8 @@ struct BarPanel {
     }
 };
 
+/// @param p Pinned context.
+/// @return Whether the edit still belongs to this project and pattern.
 bool sameEditor(const PagePin& p)
 {
     return p.count >= 2 && p.count <= 8 && p.track < 16 && p.page < p.count && BarPanel::ready() &&
@@ -192,11 +246,14 @@ bool sameEditor(const PagePin& p)
 namespace opxy::platform::bars {
 // Only stock owns the physical up event. Keep the kNumbered selection across keyboard up.
 // A separate BAR tap always cancels the last release before its own dispatch.
+/// @param p Original selection.
+/// @return Next page with wrap at the end of the pattern.
 static u32 successor(const PagePin& p)
 {
     return p.page + 1 == p.count ? 0 : p.page + 1;
 }
 
+/// Check for one late page advance and retire the release guard.
 void finishRelease()
 {
     if (!pending.count) {
@@ -211,6 +268,10 @@ void finishRelease()
     }
 }
 
+/// Deliver one queued event while preserving a numbered selection.
+/// @param event Borrowed key payload.
+/// @param enabled Whether the input path is enabled.
+/// @param deliver Original event dispatcher.
 void forward(const u32* event, bool enabled, void (*deliver)(const u32*))
 {
     const u32 code = event[0];

@@ -7,10 +7,16 @@ namespace bar_dense {
 using namespace opxy;
 using namespace opxy::platform::notes;
 
+/// Temporary playback image with the original slots followed by overflow.
 struct Image {
+    /// Stock note container.
     Container base;
+    /// Alignment space before the extra slots.
     u8 gap[8];
+    /// Additional sorted playback slots.
     Slot more[120];
+    /// @param i Index in the combined container.
+    /// @return The corresponding resident or overflow slot.
     Slot& slot(int i)
     {
         return i < 120 ? base.slots[i] : more[i - 121];

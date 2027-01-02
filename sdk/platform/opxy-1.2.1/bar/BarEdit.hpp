@@ -4,10 +4,19 @@
 #include "BarDenseView.hpp"
 namespace bar_edit {
 using namespace bar_dense;
+/// Per-track snapshot for editing a pattern larger than the stock list.
 struct State {
-    Note parked[capacity];                    // Chronological snapshot of the nonresident notes.
-    unsigned count, limit;                    // v1 uses one slot; v2 uses all 120.
-    i16 residentHead, residentNext[capacity]; // Snapshot links before merging.
+    /// Notes outside the resident editor slots.
+    Note parked[capacity]; // Chronological snapshot of the nonresident notes.
+    /// Number of parked notes.
+    unsigned count;
+    /// Maximum parked count for this data format.
+    unsigned limit;
+    /// Head of the original stock list.
+    i16 residentHead;
+    /// Next links before merging the display projection.
+    i16 residentNext[capacity];
+    /// Whether the parked representation is active.
     bool enabled;
 };
 inline bool supported(const Note& n)

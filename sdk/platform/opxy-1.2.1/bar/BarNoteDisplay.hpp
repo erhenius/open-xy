@@ -6,9 +6,13 @@ namespace bar_display {
 using namespace bar_dense;
 const Container* snapshot(unsigned track, const Container* resident, Image& storage);
 
+/// Stock pattern layout used by the note display.
 struct Pattern {
+    /// Pattern bytes preceding the note container.
     u8 prefix[0x457c];
+    /// Stock note container used by the display.
     Container notes;
+    /// Remaining pattern bytes preserved while projecting notes.
     u8 suffix[0x53f4 - 0x457c - sizeof(Container)];
 };
 static_assert(sizeof(Pattern) == 0x53f4 && __builtin_offsetof(Pattern, notes) == 0x457c,

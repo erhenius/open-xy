@@ -15,7 +15,13 @@ void sdkBarFinishFrame(u32) __asm__("sdk_bar_finish_frame");
 }
 
 namespace {
+/// Stock horizontal line adapter.
 struct Pixels {
+    /// Paint an inclusive horizontal run.
+    /// @param x0 Left endpoint.
+    /// @param x1 Right endpoint.
+    /// @param y Scanline.
+    /// @param ink Packed stock color.
     void span(int x0, int x1, int y, u32 ink)
     {
         i32 a[2] = {x0 * 1024, y * 1024};
@@ -24,23 +30,31 @@ struct Pixels {
     }
 };
 
+/// Read-only stock clocks for BAR painting.
 struct TransportView {
+    /// @return True if the transport is running.
     bool running() const
     {
         return byte(kPlaying) || byte(kPlaying + 1);
     }
+    /// @param track Zero-based track.
+    /// @return Playback tick or a negative value when unavailable.
     i32 patternTicks(u32 track) const
     {
         // The step LEDs at 8c0909a0 use this same track clock even when the
         // editor is pinned. The stock accessor resolves its track instance.
         return stock<i32(u32, u32)>(OPXY_STOCK(8d592a94))(OPXY_STOCK(860c6adc), track);
     }
+    /// @param track Zero-based track.
+    /// @return Editor page independent of the playback head.
     u32 editPage(u32 track) const
     {
         return stock<u32(u32)>(OPXY_STOCK(8d585fb4))(track);
     }
 };
 
+/// @param surface Requested strip or badge.
+/// @return Validated position or an empty view.
 bar_controls::View current(bar_controls::Surface surface)
 {
     if (!bars::available()) {

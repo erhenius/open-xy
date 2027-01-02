@@ -12,15 +12,24 @@ void* sdkBarDenseClock(void*) __asm__("sdk_bar_dense_clock");
 }
 
 namespace {
+/// Playback and editing state for a single track.
 struct Probe {
+    /// Combined playback image.
     Image image;
+    /// Snapshot of notes parked outside the stock editor.
     bar_edit::State edit;
+    /// Note list the snapshot belongs to.
     const Container* owner;
+    /// Whether the list was examined.
     bool checked;
 };
+/// State for one pending or active project.
 struct ProjectBank {
+    /// Project identity used for matching the bank.
     const u8* project;
+    /// Per-instrument playback views.
     Probe tracks[8];
+    /// Forget the project and all its views.
     void clear()
     {
         for (auto& track : tracks) {
@@ -31,7 +40,10 @@ struct ProjectBank {
         }
     }
 };
+/// Separate banks for pending and playing projects.
 ProjectBank banks[2]; // Pending and playing projects have separate views.
+/// @param project Project identity to match.
+/// @return Existing bank or null if absent.
 ProjectBank* findBank(const void* project)
 {
     for (auto& bank : banks) {
@@ -41,6 +53,9 @@ ProjectBank* findBank(const void* project)
     }
     return nullptr;
 }
+/// @param project Project to inspect.
+/// @param track Instrument index.
+/// @return Address of the selected pattern or null if unavailable.
 u8* trackPattern(void* project, unsigned track)
 {
     return static_cast<u8*>(project) + 0xd7c + static_cast<__SIZE_TYPE__>(track) * 0x53f44;

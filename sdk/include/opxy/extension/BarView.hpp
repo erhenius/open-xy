@@ -1,8 +1,11 @@
 #pragma once
 
 namespace bar_controls {
+/// Bar length and position for a single display surface.
 struct View {
+    /// Pattern length in bars.
     unsigned count;
+    /// One-based visible bar, or zero when no position is available.
     unsigned number; // One-based bar shown on this surface. Zero means there is nothing to draw.
 };
 
